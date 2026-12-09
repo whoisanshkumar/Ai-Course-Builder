@@ -92,6 +92,17 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   await expect(page).toHaveURL(/login/);
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await page.getByLabel("Email address").fill(email);
+  const validity = await page
+    .getByLabel("Email address")
+    .evaluate((e: HTMLInputElement) => ({
+      valueMissing: e.validity.valueMissing,
+      typeMismatch: e.validity.typeMismatch,
+      length: e.value.length,
+    }));
+  if (validity.valueMissing || validity.typeMismatch)
+    throw new Error(
+      `Recovery invalid before submit: ${JSON.stringify(validity)}`,
+    );
   const resetResponse = page
     .waitForResponse(
       (response) => response.url().includes("/api/auth/forgot-password"),

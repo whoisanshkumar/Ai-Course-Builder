@@ -41,6 +41,30 @@ describe("browser flows", () => {
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Email address")).toBeInTheDocument();
   });
+  it("submits account recovery from the forgot password page", async () => {
+    const fetcher = vi.fn((path: string) =>
+      path === "/api/auth/session"
+        ? reply(401, { error: "Authentication required" })
+        : reply(200, {
+            message: "If the account exists, reset instructions will be sent.",
+          }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    renderAt("/forgot-password");
+    const user = userEvent.setup();
+    await user.type(
+      await screen.findByLabelText("Email address"),
+      "alice@example.com",
+    );
+    await user.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "reset instructions will be sent",
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/auth/forgot-password",
+      expect.anything(),
+    );
+  });
   it("shows login failures rather than pretending success", async () => {
     vi.stubGlobal(
       "fetch",
