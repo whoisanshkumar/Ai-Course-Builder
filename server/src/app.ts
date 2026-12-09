@@ -41,7 +41,8 @@ export function createApp(
       status: mongoose.connection.readyState === 1 ? "ok" : "unavailable",
     }),
   );
-  app.use(limiter({ scope: "global", windowMs: 60_000, limit: 120 }));
+  // Rate-limit API requests, not immutable assets or the public landing page.
+  app.use("/api", limiter({ scope: "global", windowMs: 60_000, limit: 120 }));
   app.use(express.json({ limit: "32kb" }));
   app.use(cookieParser());
   app.use("/api", (_req, res, next) => {

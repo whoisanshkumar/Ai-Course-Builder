@@ -237,15 +237,22 @@ export function courseRoutes(config: Config) {
       return res.status(400).json({ error: "Invalid course details" });
     if (res.locals.course.generationStatus !== "completed")
       return res.status(409).json({ error: "Course not ready" });
-    await Course.updateOne(
-      { _id: req.params.id, userId: req.auth!.userId },
+    const updated = await Course.updateOne(
+      {
+        _id: req.params.id,
+        userId: req.auth!.userId,
+        generationStatus: "completed",
+      },
       {
         $set: {
           "content.title": parsed.data.title,
           "content.description": parsed.data.description,
         },
       },
+      { runValidators: true },
     );
+    if (!updated.matchedCount)
+      return res.status(404).json({ error: "Course not found" });
     return res.json({ ok: true });
   });
   router.delete("/:id", csrf, async (req: AuthRequest, res) => {

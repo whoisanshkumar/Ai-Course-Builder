@@ -65,6 +65,62 @@ describe("API perimeter", () => {
       "private connection details",
     );
   });
+  it("applies the shared limiter to API calls but not the public frontend", async () => {
+    const blocked = createApp(config, {
+      limiter: () => (_req, _res, next) => next(new Error("blocked")),
+    });
+    expect((await request(blocked).get("/assets/app.js")).status).toBe(404);
+    expect((await request(blocked).get("/api/courses")).status).toBe(500);
+  });
+  it("rejects bodies above the 32kb API limit", async () => {
+    const result = await request(app)
+      .post("/api/auth/login")
+      .set("Origin", "http://localhost:5173")
+      .send({ password: "x".repeat(33_000) });
+    expect(result.status).toBe(413);
+  });
+  it("requires authentication across protected course and dashboard endpoints", async () => {
+    const id = "507f1f77bcf86cd799439013";
+    for (const path of [
+      "/api/dashboard",
+      "/api/courses",
+      `/api/courses/${id}`,
+      `/api/courses/${id}/attempts`,
+    ]) {
+      expect((await request(app).get(path)).status, path).toBe(401);
+    }
+    for (const path of [
+      "/api/courses/generate",
+      `/api/courses/${id}/lessons/0/0/complete`,
+      `/api/courses/${id}/modules/0/quiz`,
+    ]) {
+      expect(
+        (
+          await request(app)
+            .post(path)
+            .set("Origin", "http://localhost:5173")
+            .send({})
+        ).status,
+        path,
+      ).toBe(401);
+    }
+    expect(
+      (
+        await request(app)
+          .patch(`/api/courses/${id}`)
+          .set("Origin", "http://localhost:5173")
+          .send({})
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .delete(`/api/courses/${id}`)
+          .set("Origin", "http://localhost:5173")
+          .send({})
+      ).status,
+    ).toBe(401);
+  });
   it("reports readiness failure when MongoDB is disconnected", async () => {
     expect((await request(app).get("/api/health")).status).toBe(503);
   });

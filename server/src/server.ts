@@ -67,11 +67,19 @@ try {
   const server = createApp(config).listen(config.PORT, "0.0.0.0", () =>
     log("info", "api_listening"),
   );
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const workerStopped = stopWorker();
     server.close(() => {
-      void stopWorker()
+      void workerStopped
         .then(() => mongoose.disconnect())
-        .then(() => process.exit(0));
+        .then(() => process.exit(0))
+        .catch(() => {
+          log("error", "shutdown_failed");
+          process.exit(1);
+        });
     });
     setTimeout(() => process.exit(1), 200000).unref();
   };

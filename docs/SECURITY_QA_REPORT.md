@@ -1,0 +1,36 @@
+# Security, QA and production-readiness review
+
+Review date: 2026-12-09. This is an engineering review, not an independent penetration test or a certification. No production deployment was performed.
+
+## Findings and changes
+
+| Severity                      | Finding                                                                                                                                  | Action / current state                                                                                                                                                                                                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| High (deployment-dependent)   | Production MongoDB URIs previously could disable TLS or certificate/hostname verification.                                               | Production configuration now rejects explicit insecure TLS options and requires TLS for non-SRV URIs; SRV defaults to TLS. Test the actual Atlas URI and CA chain in staging.                                                                                                                      |
+| Medium (development exposure) | Vite accepted any Host header, allowing DNS-rebinding exposure when a development server is network-accessible.                          | Restrict hosts to localhost/IP (Vite defaults), `.e2b.app` preview hosts, and explicitly configured `DEV_ALLOWED_HOSTS`. This is a development server, not a production security boundary.                                                                                                         |
+| Medium                        | Unbounded provider response text could be parsed before size validation, and user-supplied instructions shared the prompt with the task. | Reject text above 256,000 UTF-8 bytes before JSON parsing; separate task instructions into the system instruction and send input as JSON. Provider SDK still buffers the response first. Prompt injection is mitigated, not eliminated; generated content remains untrusted and may be inaccurate. |
+| Low                           | Concurrent deletion between course lookup and edit could yield a false success.                                                          | Recheck ownership and completed state in the update and require a matched document.                                                                                                                                                                                                                |
+| Low                           | Static page/assets were subject to Mongo-backed API rate limiting, making them dependent on database availability.                       | Scope global limiter to `/api`; health remains independent and checks database connectivity. API rate limiting remains fail-closed.                                                                                                                                                                |
+| Low                           | Worker shutdown was delayed until HTTP connections finished draining; repeated signals could start multiple shutdowns.                   | Stop the worker immediately and make shutdown idempotent, retaining the existing forced-exit timeout. In-flight provider operations still depend on worker lease/timeout recovery.                                                                                                                 |
+
+Existing controls reviewed include bcrypt, opaque hashed expiring sessions, credential-version revocation, verification and reset tokens, origin/JSON/CSRF checks, owner-scoped queries, distributed rate limits, transactional enqueue/delete, leased generation, output schema validation, and React text rendering. These are not guarantees against all attacks. There is no upload feature to assess. See `SECURITY.md` for the threat model and operational limitations.
+
+## Performance
+
+The course form and its validation dependencies now load only on the create route. Local Vite production build before: initial JS 460.11 KB / 142.16 KB gzip; after: initial JS 329.85 KB / 102.64 KB gzip, plus on-demand create chunk 130.40 KB / 40.23 KB gzip. These are build sizes, not measured real-user latency. The API retains paginated course lists and indexed owner/progress/job queries; no load test or database query plan has been measured. Static requests no longer consume database rate-limit writes.
+
+## Verification
+
+Local: typecheck, lint, build and `npm audit --audit-level=high` passed; audit reported zero vulnerabilities. Vitest: 32 passed, 12 database tests skipped because no local replica set was configured. New tests cover production Mongo TLS configuration, request-size rejection, unauthenticated protected paths, API-only limiter scope, concurrent edit/deletion, and AI response size/instruction separation. Build emitted non-fatal upstream Zod/Rollup comment warnings.
+
+CI is configured to run all tests against a disposable Mongo replica set, a real API readiness smoke test and a Playwright mobile workflow with substituted Gemini and SMTP, as well as install, typecheck, lint, build and dependency audit. The latest prior-phase CI passed at `e733c19`; consult the current commit's GitHub Actions run for verification of these changes. No live Gemini, SMTP, Atlas, deployment, external penetration test, load test, restore drill, or real monitoring verification was performed. API tests do not exhaust every input, role, endpoint or concurrency scenario.
+
+## Remaining risks and release gates
+
+- Validate real provider behavior and mail delivery in staging; test quotas, timeouts and operational costs. The per-user quota does not provide a global distributed concurrency/cost breaker, and exact provider token counting is absent.
+- Configure alerting, centralized redacted logs, backups, restore drills and on-call procedures. Health only reflects database connection status, not worker backlog or provider health.
+- Obtain an independent security review and perform broader adversarial, cross-account endpoint, load, browser and accessibility testing. Rate limiting is fixed-window and shared Mongo outages block API access; targeted account throttling can cause denial of service.
+- Confirm trusted-proxy settings, exact origins, HTTPS, secure cookies, real Mongo TLS and replica-set transactions in the actual hosting topology. Rotate credentials if ever exposed; never put credentials in client code or logs.
+- AI output is untrusted user-visible text, not executable code; schema validation and instruction separation cannot guarantee safety, accuracy, or resistance to all prompt injections.
+
+**Assessment:** suitable for further controlled staging verification, not yet demonstrated production-ready. Do not deploy based on this review alone.

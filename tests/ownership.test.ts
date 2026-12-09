@@ -50,6 +50,45 @@ describe("owner-scoped API response", () => {
     expect(JSON.stringify(r.body)).not.toContain("correctAnswer");
     expect(JSON.stringify(r.body)).not.toContain("explanation");
   });
+  it("does not report a successful edit if the course was deleted concurrently", async () => {
+    vi.spyOn(Session, "findOne").mockReturnValue({
+      lean: async () => ({
+        _id: "507f1f77bcf86cd799439012",
+        userId: "507f1f77bcf86cd799439011",
+        csrf: "abc",
+      }),
+    } as any);
+    vi.spyOn(User, "findById").mockReturnValue({
+      select: () => ({
+        lean: async () => ({ emailVerified: true, sessionVersion: 0 }),
+      }),
+    } as any);
+    vi.spyOn(Course, "findOne").mockReturnValue({
+      lean: async () => ({
+        _id: "507f1f77bcf86cd799439013",
+        generationStatus: "completed",
+        content,
+      }),
+    } as any);
+    const update = vi
+      .spyOn(Course, "updateOne")
+      .mockResolvedValue({ matchedCount: 0 } as any);
+    const result = await request(app)
+      .patch("/api/courses/507f1f77bcf86cd799439013")
+      .set("Cookie", `session=${"a".repeat(64)}`)
+      .set("Origin", "http://localhost:5173")
+      .set("x-csrf-token", "abc")
+      .send({ title: "Edited", description: "Description" });
+    expect(result.status).toBe(404);
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "507f1f77bcf86cd799439011",
+        generationStatus: "completed",
+      }),
+      expect.anything(),
+      { runValidators: true },
+    );
+  });
   it("returns 404 when an owner-scoped query finds nothing", async () => {
     vi.spyOn(Session, "findOne").mockReturnValue({
       lean: async () => ({

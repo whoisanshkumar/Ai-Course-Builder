@@ -22,3 +22,7 @@ The included Render manifest is a starting point, not a verified deployment. Pre
 A separate Vercel frontend requires a same-origin `/api/*` reverse proxy to the exact backend origin, plus an SPA fallback that does not swallow API requests. Configure the backend's allowed origin and public URL to the frontend origin. Verify forwarding of Origin, Cookie and Set-Cookie, no API caching, appropriate static-content security headers, and proxy compatibility. No Vercel project or rewrite has been created or verified.
 
 `GET /api/health` indicates MongoDB connection readiness; it does not verify Gemini, SMTP, queue throughput or backup health. Rotate credentials in the provider/secret manager, restart instances and invalidate affected sessions when necessary.
+
+### MongoDB transport security
+
+In production, MongoDB SRV connections use TLS by default; standard `mongodb://` URIs must explicitly include `tls=true`. Explicit TLS disablement or certificate/hostname verification bypass options are rejected at startup. Validate the actual connection and certificate chain in staging. For development preview hosts beyond localhost/IP and Arena's `.e2b.app`, set `DEV_ALLOWED_HOSTS` to a comma-separated list of exact trusted hostnames before starting Vite; never use a wildcard or expose the dev server as a production service.

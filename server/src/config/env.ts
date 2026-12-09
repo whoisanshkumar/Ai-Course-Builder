@@ -12,7 +12,7 @@ const envSchema = z.object({
   DAILY_GENERATION_LIMIT: z.coerce.number().int().min(1).max(100).default(3),
   TRUST_PROXY: z.enum(["true", "false"]).default("false"),
   SMTP_HOST: z.string().default(""),
-  SMTP_PORT: z.coerce.number().int().default(587),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
   SMTP_USER: z.string().default(""),
   SMTP_PASSWORD: z.string().default(""),
   MAIL_FROM: z.string().default(""),
@@ -41,6 +41,35 @@ export function loadEnv() {
     throw new Error("PUBLIC_APP_URL must be an allowed exact origin");
   if (!/^mongodb(?:\+srv)?:\/\//.test(env.MONGODB_URI))
     throw new Error("Invalid MongoDB URI");
+  if (env.NODE_ENV === "production") {
+    const query = new URLSearchParams(env.MONGODB_URI.split("?")[1] || "");
+    const options = Array.from(query.entries()).map(
+      ([key, value]) => [key.toLowerCase(), value.toLowerCase()] as const,
+    );
+    const disabled = options.some(
+      ([key, value]) => ["tls", "ssl"].includes(key) && value === "false",
+    );
+    const insecure = options.some(
+      ([key, value]) =>
+        [
+          "tlsinsecure",
+          "tlsallowinvalidcertificates",
+          "tlsallowinvalidhostnames",
+          "tlsdisablecertificaterevocationcheck",
+        ].includes(key) && value === "true",
+    );
+    const explicitTls = options.some(
+      ([key, value]) => ["tls", "ssl"].includes(key) && value === "true",
+    );
+    if (
+      disabled ||
+      insecure ||
+      (!env.MONGODB_URI.startsWith("mongodb+srv://") && !explicitTls)
+    )
+      throw new Error(
+        "MongoDB TLS with certificate and hostname verification is required in production",
+      );
+  }
   if (
     env.NODE_ENV === "production" &&
     (!env.GEMINI_API_KEY ||
