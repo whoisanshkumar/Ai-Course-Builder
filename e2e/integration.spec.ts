@@ -90,7 +90,11 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   await expect(page).toHaveURL(/login/);
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await page.getByLabel("Email address").fill(email);
+  const resetResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/api/auth/forgot-password"),
+  );
   await page.getByRole("button", { name: "Send reset link" }).click();
+  expect((await resetResponse).status()).toBe(200);
   await expect(page.getByRole("status")).toContainText(
     "reset instructions will be sent",
   );
