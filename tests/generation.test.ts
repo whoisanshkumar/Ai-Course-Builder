@@ -34,3 +34,30 @@ it("reuses an idempotency key after a network interruption without storing the r
   expect(key1).toBe(key2);
   expect(sessionStorage.getItem("coursecraft-generation")).toBeNull();
 });
+it("reuses the in-memory key when session storage is unavailable", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("unavailable");
+  });
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new Error("unavailable");
+    });
+  const fetcher = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("network error"))
+    .mockResolvedValueOnce({
+      ok: true,
+      status: 202,
+      json: async () => ({ id: "1", status: "generating" }),
+    });
+  vi.stubGlobal("fetch", fetcher);
+  await expect(submitGeneration(input)).rejects.toThrow("network error");
+  await submitGeneration(input);
+  expect(
+    new Headers(fetcher.mock.calls[0][1].headers).get("Idempotency-Key"),
+  ).toBe(new Headers(fetcher.mock.calls[1][1].headers).get("Idempotency-Key"));
+  read.mockRestore();
+  write.mockRestore();
+});
