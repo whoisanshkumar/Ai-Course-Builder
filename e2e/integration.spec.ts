@@ -7,6 +7,8 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   page,
   request,
 }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.setViewportSize({ width: 390, height: 844 });
   const email = `learner-${Date.now()}@example.com`,
     password = "test password at least twelve";
@@ -90,11 +92,25 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   await expect(page).toHaveURL(/login/);
   await page.getByRole("link", { name: "Forgot password?" }).click();
   await page.getByLabel("Email address").fill(email);
-  const resetResponse = page.waitForResponse((response) =>
-    response.url().endsWith("/api/auth/forgot-password"),
-  );
+  const resetResponse = page
+    .waitForResponse(
+      (response) => response.url().includes("/api/auth/forgot-password"),
+      { timeout: 8000 },
+    )
+    .catch(() => null);
   await page.getByRole("button", { name: "Send reset link" }).click();
-  expect((await resetResponse).status()).toBe(200);
+  const recovery = await resetResponse;
+  if (!recovery) {
+    const alerts = await page.getByRole("alert").allTextContents();
+    const valid = await page
+      .getByLabel("Email address")
+      .evaluate((element: HTMLInputElement) => element.validity.valid);
+    throw new Error(
+      `Recovery request absent. Input valid: ${valid}. Alerts: ${alerts.join(";")}. Page errors: ${pageErrors.join(";")}`,
+    );
+  }
+  if (recovery.status() !== 200)
+    throw new Error(`Recovery request HTTP ${recovery.status()}`);
   await expect(page.getByRole("status")).toContainText(
     "reset instructions will be sent",
   );
