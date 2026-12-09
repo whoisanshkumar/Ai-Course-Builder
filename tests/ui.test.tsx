@@ -58,6 +58,49 @@ describe("browser flows", () => {
       "Invalid email or password",
     );
   });
+  it("shows verification instructions after registration instead of creating a session", async () => {
+    const fetcher = vi
+      .fn(() =>
+        reply(202, {
+          message: "If the account can be verified, instructions will be sent.",
+        }),
+      )
+      .mockImplementationOnce(() =>
+        reply(401, { error: "Authentication required" }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    renderAt("/register");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Full name"), "Alice");
+    await user.type(
+      screen.getByLabelText("Email address"),
+      "alice@example.com",
+    );
+    await user.type(screen.getByLabelText("Password"), "a strong password 123");
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "instructions will be sent",
+    );
+    expect(screen.queryByText(/Good to see you/)).not.toBeInTheDocument();
+  });
+  it("posts the verification fragment without leaving it in the browser URL", async () => {
+    window.history.replaceState({}, "", "/verify-email#" + "a".repeat(64));
+    const fetcher = vi
+      .fn(() => reply(200, { message: "Email verified. Please log in." }))
+      .mockImplementationOnce(() =>
+        reply(401, { error: "Authentication required" }),
+      );
+    vi.stubGlobal("fetch", fetcher);
+    renderAt("/verify-email");
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Verify email" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Email verified",
+    );
+    expect(window.location.hash).toBe("");
+  });
   it("validates the course form without making a generation request", async () => {
     const fetcher = vi.fn(() =>
       reply(200, {

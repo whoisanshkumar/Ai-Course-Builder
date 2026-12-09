@@ -44,6 +44,15 @@ describe("API perimeter", () => {
     expect(r.status).toBe(400);
     expect(JSON.stringify(r.body)).not.toContain("$ne");
   });
+  it("returns a generic error for invalid JSON", async () => {
+    const response = await request(app)
+      .post("/api/auth/login")
+      .set("Origin", "http://localhost:5173")
+      .set("Content-Type", "application/json")
+      .send("{bad");
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({ error: "Invalid JSON" });
+  });
   it("reports readiness failure when MongoDB is disconnected", async () => {
     expect((await request(app).get("/api/health")).status).toBe(503);
   });

@@ -1,14 +1,15 @@
 import { test, expect } from "@playwright/test";
 test.skip(
-  process.env.E2E_REAL_GENERATION !== "1",
-  "Requires an explicitly configured isolated running stack and real Gemini generation.",
+  process.env.E2E_REAL_GENERATION !== "1" ||
+    !process.env.E2E_EMAIL ||
+    !process.env.E2E_PASSWORD,
+  "Requires an isolated running stack, a verified test account and real Gemini generation.",
 );
-test("register, generate, learn, quiz, and logout", async ({ page }) => {
-  await page.goto("/register");
-  await page.getByLabel("Full name").fill("Test learner");
-  await page.getByLabel("Email address").fill(`test-${Date.now()}@example.com`);
-  await page.getByLabel("Password").fill("a-long-test-password-123");
-  await page.getByRole("button", { name: "Create account" }).click();
+test("login, generate, learn, quiz, and logout", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Email address").fill(process.env.E2E_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.E2E_PASSWORD!);
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: /Good to see you/ }),
   ).toBeVisible();
@@ -37,4 +38,10 @@ test("register, generate, learn, quiz, and logout", async ({ page }) => {
   await expect(page.getByText(/% complete/)).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/login/);
+  await page.getByLabel("Email address").fill(process.env.E2E_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.E2E_PASSWORD!);
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: /Good to see you/ }),
+  ).toBeVisible();
 });

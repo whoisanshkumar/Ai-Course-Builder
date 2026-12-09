@@ -1,59 +1,36 @@
 # AI Course Builder
 
-A React/Vite learning interface and an Express/MongoDB API for generating courses with Gemini, completing lessons, and taking quizzes. This repository is an initial implementation, **not yet verified for production**. See [DEPLOYMENT.md](DEPLOYMENT.md) and [SECURITY.md](SECURITY.md) for prerequisites and release blockers.
+A React/Vite learning interface backed by an Express API, MongoDB and server-side Gemini integration. Course generation is handled by a durable MongoDB-backed worker. See [SECURITY.md](SECURITY.md) and [DEPLOYMENT.md](DEPLOYMENT.md) before deployment. This project has not yet been verified end to end against real Gemini, SMTP, or a production deployment.
 
-## Requirements
+## Local setup
 
-- Node.js 22.13 or newer and npm.
-- A MongoDB instance. `docker compose up -d` starts a local, development-only instance if Docker is available.
-- For real generation: a Gemini API key and a model available to that account which supports JSON structured output. Set them in local environment variables; do not put secrets in browser variables or Git.
+1. Install Node.js 22.13+ and npm. Run `npm ci`.
+2. Start a **MongoDB replica set** (transactions are required). If Docker is available:
+   ```sh
+   docker compose up -d
+   docker compose exec mongo mongosh --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+   ```
+   Run the initiate command only once for a new volume. Wait for the replica set to elect its primary. The bundled MongoDB setup is for development only; its port is bound to localhost and it has no authentication.
+3. Copy `.env.example` to `.env`. Set `MONGODB_URI` to the replica-set URI, exact browser `CLIENT_ORIGINS`, and `PUBLIC_APP_URL`. Configure SMTP before registering users; the service requires SMTP authentication and TLS. For real course generation configure `GEMINI_API_KEY` and a `GEMINI_MODEL` available to your account that supports JSON structured output. Keep these values private; `.env` is ignored by Git. Production requires AI and SMTP settings at startup.
+4. Run `npm run dev` and open `http://localhost:5173`. Vite proxies `/api` to port 4000. Registration sends a verification email; verify the address before logging in. Password-reset and verification tokens are stored hashed, are expiring and single-use, and are delivered in the URL fragment rather than the HTTP request URL.
 
-## Run locally
+The API fails startup if MongoDB cannot be reached or does not support transactions. Its MongoDB-backed worker is started alongside the API. Generation requests return 202 and the course page polls for completion. A worker leases each job and another instance can recover expired leases after a crash.
 
-1. `npm ci`
-2. `cp .env.example .env` and configure `MONGODB_URI`. For generation configure `GEMINI_API_KEY` and `GEMINI_MODEL` in `.env`. The server refuses to start without a database; generation reports unavailable when the AI configuration is missing.
-3. `npm run dev` starts the API on port 4000 and Vite on port 5173. Open `http://localhost:5173`. Vite proxies `/api` to the API, so the browser uses same-origin requests. If using a different browser origin, add its exact origin to `CLIENT_ORIGINS`.
+## Quality checks
 
-Optional SMTP settings enable password reset. Without them the endpoint returns an explicit configuration error. Email verification is not implemented and `emailVerified` is informational, not an access control.
-
-## Commands
-
-| Command                        | Purpose                                                                             |
-| ------------------------------ | ----------------------------------------------------------------------------------- |
-| `npm run typecheck`            | Check frontend and backend types                                                    |
-| `npm run lint`                 | ESLint                                                                              |
-| `npm test`                     | Vitest unit, UI, and API tests; MongoDB suite is skipped without `TEST_MONGODB_URI` |
-| `npm run build`                | Compile API and build frontend                                                      |
-| `npm start`                    | Run compiled API; in production it also serves `dist`                               |
-| `npm run test:e2e`             | Playwright; live workflow is opt-in and skipped by default                          |
-| `npm audit --audit-level=high` | Dependency audit                                                                    |
-
-### Database tests
-
-**Use a dedicated disposable database:** the integration tests drop it before and after the suite. The database name must end with `_test`. For example:
-
-```sh
-TEST_MONGODB_URI=mongodb://127.0.0.1:27017/course_builder_test npm test
-```
-
-These tests exercise the real MongoDB driver and API but mock Gemini. CI configures a MongoDB service for this suite. CI configuration is provided; its execution has not been verified from this checkout.
-
-### Live end-to-end test
-
-The Playwright workflow creates a real user and generates a real course (and can incur provider cost). Run only against an isolated running environment with MongoDB and Gemini configured:
-
-```sh
-npx playwright install chromium
-E2E_BASE_URL=http://localhost:5173 E2E_REAL_GENERATION=1 npm run test:e2e
-```
-
-It is skipped unless explicitly enabled. The current E2E workflow covers registration, generation, lesson completion, quiz submission, persistence across reload, and logout; it does not yet cover every requested scenario, including login after logout or password reset.
+- `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm audit --audit-level=high`
+- MongoDB integration tests require a **dedicated disposable replica-set database**: the suite drops it before and after running. The database name must end in `_test`.
+  ```sh
+  TEST_MONGODB_URI='mongodb://127.0.0.1:27017/course_builder_test?replicaSet=rs0&directConnection=true' npm test
+  ```
+  These use real MongoDB but mock Gemini and email delivery. Without the variable the database suite is skipped. CI provisions an isolated replica set and exercises an API startup/readiness check.
+- `npm run test:e2e` skips the real workflow unless `E2E_REAL_GENERATION=1`, `E2E_BASE_URL`, `E2E_EMAIL` and `E2E_PASSWORD` are provided. Use a **pre-verified disposable test account** in an isolated environment; real generation can incur cost. Supply credentials via environment settings, not chat. Install Chromium with `npx playwright install chromium`. The opt-in browser test exercises login, generation, progress, quiz, persistence, logout and re-login; registration/email delivery still need separate live testing.
 
 ## Structure
 
-- `src/`: React application, routing, API client, and styling.
-- `server/src/`: configuration, Mongoose models, API routes, security middleware, Gemini service and validators.
-- `tests/`, `e2e/`: unit, UI, perimeter, owner-scope, MongoDB integration, and opt-in browser tests.
-- `render.yaml`, `.github/workflows/ci.yml`: deployment and CI starting points.
+- `server/src/`: API, Mongoose models, security middleware, transactional operations, mail, AI service and durable generation worker.
+- `src/`: React UI and API client.
+- `tests/` and `e2e/`: unit/UI/perimeter and database integration tests, plus an opt-in browser workflow.
+- `.github/workflows/ci.yml`, `render.yaml`: verification and deployment configuration.
 
-Course-generation requests use an idempotency key and a MongoDB-backed daily per-user quota. Generation currently runs in the API process, not a durable queue. Interrupted jobs are marked failed after five minutes when the user next accesses course routes. See security documentation for limitations before release.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for phase status and outstanding verification.

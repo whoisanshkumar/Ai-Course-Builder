@@ -231,6 +231,47 @@ describe.skipIf(!uri)(
         (await GenerationJob.findOne({ courseId: r.body.id }))?.attempts,
       ).toBe(2);
     });
+    it("fences a stale worker after a lease is stolen", async () => {
+      const queued = await a
+        .post("/api/courses/generate")
+        .set("Origin", origin)
+        .set("X-CSRF-Token", tokenA)
+        .set("Idempotency-Key", "fenced-worker-key-123456")
+        .send({ ...input, topic: "Another separate topic" });
+      expect(queued.status).toBe(202);
+      let release!: () => void;
+      let started!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const worker = processOneGeneration(config, async () => {
+        started();
+        await wait;
+        return content;
+      });
+      await ready;
+      await GenerationJob.updateOne(
+        { courseId: queued.body.id },
+        {
+          $set: {
+            leaseToken: "new-owner",
+            leaseUntil: new Date(Date.now() - 1000),
+          },
+        },
+      );
+      release();
+      await worker;
+      expect((await Course.findById(queued.body.id))?.generationStatus).toBe(
+        "generating",
+      );
+      await processOneGeneration(config, async () => content);
+      expect((await Course.findById(queued.body.id))?.generationStatus).toBe(
+        "completed",
+      );
+    });
     it("atomically resets password and invalidates existing sessions", async () => {
       const r = await a
         .post("/api/auth/forgot-password")
@@ -254,24 +295,18 @@ describe.skipIf(!uri)(
       ).toBe(400);
       expect(
         (
-          await a
-            .post("/api/auth/login")
-            .set("Origin", origin)
-            .send({
-              email: "alice@example.com",
-              password: "correct horse battery",
-            })
+          await a.post("/api/auth/login").set("Origin", origin).send({
+            email: "alice@example.com",
+            password: "correct horse battery",
+          })
         ).status,
       ).toBe(401);
       expect(
         (
-          await a
-            .post("/api/auth/login")
-            .set("Origin", origin)
-            .send({
-              email: "alice@example.com",
-              password: "new correct password 123",
-            })
+          await a.post("/api/auth/login").set("Origin", origin).send({
+            email: "alice@example.com",
+            password: "new correct password 123",
+          })
         ).status,
       ).toBe(200);
     }, 30000);
@@ -281,7 +316,7 @@ describe.skipIf(!uri)(
         const r = await request(i % 2 ? app : second)
           .post("/api/auth/resend-verification")
           .set("Origin", origin)
-          .send({ email: "invalid" });
+          .send({ email: `invalid${i}` });
         expect(r.status).toBe(400);
       }
       const blocked = await request(second)
