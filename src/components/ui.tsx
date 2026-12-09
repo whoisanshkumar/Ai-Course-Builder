@@ -156,3 +156,24 @@ export function Layout({
     </div>
   );
 }
+
+export function LoadingCards({
+  label = "Loading courses…",
+}: {
+  label?: string;
+}) {
+  return (
+    <div role="status" className="loading-area">
+      <span>{label}</span>
+      <div className="loading-grid" aria-hidden="true">
+        {[1, 2, 3].map((n) => (
+          <div className="loading-card" key={n}>
+            <div />
+            <span />
+            <span />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

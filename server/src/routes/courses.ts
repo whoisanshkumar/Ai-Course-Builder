@@ -65,14 +65,16 @@ export function courseRoutes(config: Config) {
       Math.min(1000, Number.parseInt(String(req.query.page || "1"), 10) || 1),
     );
     const limit = 12;
-    const items = await Course.find({ userId: req.auth!.userId })
+    const found = await Course.find({ userId: req.auth!.userId })
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
-      .limit(limit)
+      .limit(limit + 1)
       .select(
         "topic generationStatus content.title content.description content.difficulty content.modules.lessons.title createdAt failureCode",
       )
       .lean();
+    const hasMore = found.length > limit;
+    const items = found.slice(0, limit);
     const progress = await Progress.find({
       userId: req.auth!.userId,
       courseId: { $in: items.map((item) => item._id) },
@@ -110,7 +112,7 @@ export function courseRoutes(config: Config) {
             : undefined,
       })),
       page,
-      hasMore: items.length === limit,
+      hasMore,
     });
   });
   router.post("/generate", csrf, async (req: AuthRequest, res) => {

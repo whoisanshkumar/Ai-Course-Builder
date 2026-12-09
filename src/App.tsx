@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Brand, ErrorText, Icon, Layout } from "./components/ui";
+import { Brand, ErrorText, Icon, Layout, LoadingCards } from "./components/ui";
 import { GenerationStatus } from "./components/GenerationStatus";
 import { submitGeneration } from "./generation";
 import {
@@ -40,7 +40,13 @@ const generation = z.object({
   language: z.string().trim().min(1, "Enter a language").max(300),
 });
 type Generation = z.infer<typeof generation>;
-function Landing({ user }: { user: User | null }) {
+function Landing({
+  user,
+  serviceError,
+}: {
+  user: User | null;
+  serviceError?: string;
+}) {
   return (
     <div className="landing">
       <header className="landing-nav">
@@ -54,6 +60,13 @@ function Landing({ user }: { user: User | null }) {
           </Link>
         </div>
       </header>
+      {serviceError && (
+        <p role="alert" className="service-notice">
+          The service is temporarily unavailable. You can explore this page, but
+          account features may not work.{" "}
+          <button onClick={() => location.reload()}>Retry connection</button>
+        </p>
+      )}
       <div className="landing-hero">
         <span className="eyebrow">
           <span className="eyebrow-dot" /> A NEW WAY TO LEARN
@@ -351,12 +364,7 @@ function Dashboard({
           + New course
         </Link>
       </div>
-      {isLoading && (
-        <div className="empty">
-          <div className="skeleton" />
-          Loading your courses…
-        </div>
-      )}
+      {isLoading && <LoadingCards label="Loading your courses…" />}
       <ErrorText error={error} />
       {data?.items.length === 0 && (
         <div className="empty">
@@ -658,7 +666,12 @@ function CoursePage() {
     setResult(null);
     setMessage("");
   }
-  if (isLoading) return <div className="content">Loading course…</div>;
+  if (isLoading)
+    return (
+      <div className="content">
+        <LoadingCards label="Loading your course…" />
+      </div>
+    );
   if (error)
     return (
       <div className="content">
@@ -1258,6 +1271,7 @@ export default function App() {
       setUser(null);
       setCsrf("");
       qc.clear();
+      setNotice("");
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401))
         setNotice("Could not log out. Please try again.");
@@ -1280,7 +1294,10 @@ export default function App() {
     );
   return (
     <Routes>
-      <Route path="/" element={<Landing user={user} />} />
+      <Route
+        path="/"
+        element={<Landing user={user} serviceError={sessionError} />}
+      />
       <Route
         path="/login"
         element={

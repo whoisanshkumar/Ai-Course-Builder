@@ -48,6 +48,14 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   await page.getByRole("button", { name: "Mark as complete" }).click();
   await expect(
     page.getByRole("progressbar", { name: "Course progress" }),
+  ).toHaveAttribute("aria-valuenow", "50");
+  await page.getByRole("button", { name: "Practice types" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Practice types" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Mark as complete" }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Course progress" }),
   ).toHaveAttribute("aria-valuenow", "100");
   await page.getByRole("button", { name: "Module quiz" }).click();
   await page.getByLabel("Types", { exact: true }).check();
@@ -57,6 +65,12 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   await expect(
     page.getByRole("progressbar", { name: "Course progress" }),
   ).toHaveAttribute("aria-valuenow", "100");
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await page.getByLabel("Title", { exact: true }).fill("My TypeScript course");
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(
+    page.getByRole("heading", { name: "My TypeScript course" }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Courses", exact: true }).click();
   await expect(page.getByText("100% complete")).toBeVisible();
   expect(
@@ -64,6 +78,20 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+  await page.getByRole("link", { name: /My TypeScript course/ }).click();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Delete course" }).click();
+  await expect(page.getByText("Your story starts here.")).toBeVisible();
+  await page.getByRole("link", { name: "Profile", exact: true }).click();
+  await page.getByLabel("Full name").fill("Updated Learner");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("status")).toContainText("Profile updated");
   await page.getByRole("button", { name: "Log out", exact: true }).click();
   await expect(page).toHaveURL(/login/);
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: /Good to see you, Updated/ }),
+  ).toBeVisible();
 });

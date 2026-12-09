@@ -59,7 +59,12 @@ wrapper.use(express.static(path.resolve("dist")));
 wrapper.get("/{*path}", (_req, res) =>
   res.sendFile(path.resolve("dist/index.html")),
 );
-const stop = startGenerationWorker(config, async () => content);
+const testContent = structuredClone(content);
+testContent.modules[0].lessons.push({
+  ...testContent.modules[0].lessons[0],
+  title: "Practice types",
+});
+const stop = startGenerationWorker(config, async () => testContent);
 const server = wrapper.listen(config.PORT, "127.0.0.1", () =>
   console.log("Test harness ready"),
 );
