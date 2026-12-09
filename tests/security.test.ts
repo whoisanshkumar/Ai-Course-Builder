@@ -61,6 +61,8 @@ describe("API perimeter", () => {
     );
     const result = await request(createApp(config)).get("/api/courses");
     expect(result.status).toBe(503);
+    expect(result.headers["cache-control"]).toBe("no-store");
+    expect(result.headers["vercel-cdn-cache-control"]).toBe("no-store");
     expect(JSON.stringify(result.body)).not.toContain(
       "private connection details",
     );
@@ -122,6 +124,8 @@ describe("API perimeter", () => {
     ).toBe(401);
   });
   it("reports readiness failure when MongoDB is disconnected", async () => {
-    expect((await request(app).get("/api/health")).status).toBe(503);
+    const response = await request(app).get("/api/health");
+    expect(response.status).toBe(503);
+    expect(response.headers["cache-control"]).toBe("no-store");
   });
 });

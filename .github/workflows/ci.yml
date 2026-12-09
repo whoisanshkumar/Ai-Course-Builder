@@ -62,3 +62,64 @@ jobs:
           curl --fail --silent http://127.0.0.1:4175/api/health
           if ! npm run test:e2e; then cat /tmp/course-test-harness.log; exit 1; fi
       - run: npm audit --audit-level=high
+  deploy:
+    # Opt-in only. Configure production environment protection and secrets first.
+    if: github.event_name == 'push' && vars.PRODUCTION_DEPLOY_ENABLED == 'true' && github.ref_name == vars.PRODUCTION_BRANCH
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: production-release
+      cancel-in-progress: false
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Reject superseded revisions
+        run: |
+          remote_sha=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          test "$remote_sha" = "$GITHUB_SHA"
+      - name: Pull settings and build Vercel production artifact
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          test -n "$VERCEL_TOKEN" && test -n "$VERCEL_ORG_ID" && test -n "$VERCEL_PROJECT_ID"
+          [[ "$BACKEND_URL" =~ ^https://[a-zA-Z0-9.-]+\.onrender\.com$ ]]
+          npm exec --yes --package=vercel@68.9.0 -- vercel pull --yes --environment=production --token "$VERCEL_TOKEN"
+          node --input-type=module -e 'import fs from "node:fs"; import dotenv from "dotenv"; const e=dotenv.parse(fs.readFileSync(".vercel/.env.production.local")); if(e.BACKEND_URL !== process.env.BACKEND_URL) { console.error("Vercel and CI backend URLs do not match"); process.exit(1); }'
+          npm exec --yes --package=vercel@68.9.0 -- vercel build --prod --token "$VERCEL_TOKEN"
+      - name: Deploy verified commit to Render and wait until live
+        run: node scripts/deploy-render.mjs
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+      - name: Verify the deployed backend health
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          [[ "$BACKEND_URL" =~ ^https://[a-zA-Z0-9.-]+\.onrender\.com$ ]]
+          curl --fail --silent --show-error --max-time 30 "$BACKEND_URL/api/health"
+      - name: Reject superseded revisions again before frontend promotion
+        run: |
+          remote_sha=$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | cut -f1)
+          test "$remote_sha" = "$GITHUB_SHA"
+      - name: Deploy Vercel production artifact
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: npm exec --yes --package=vercel@68.9.0 -- vercel deploy --prebuilt --prod --token "$VERCEL_TOKEN"
+      - name: Check frontend and same-origin API readiness
+        env:
+          FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+        run: |
+          [[ "$FRONTEND_URL" =~ ^https://[a-zA-Z0-9.-]+$ ]]
+          curl --fail --silent --show-error --max-time 30 "$FRONTEND_URL/" > /dev/null
+          curl --fail --silent --show-error --max-time 30 "$FRONTEND_URL/api/health" | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{try{if(JSON.parse(s).status!=="ok")process.exit(1)}catch{process.exit(1)}})'

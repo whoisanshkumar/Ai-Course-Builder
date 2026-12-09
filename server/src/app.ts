@@ -36,6 +36,13 @@ export function createApp(
     res.set("X-Request-Id", res.locals.requestId);
     next();
   });
+  // No API response, including readiness and limiter failures, may be cached.
+  app.use("/api", (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    res.set("CDN-Cache-Control", "no-store");
+    res.set("Vercel-CDN-Cache-Control", "no-store");
+    next();
+  });
   app.get("/api/health", (_req, res) =>
     res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({
       status: mongoose.connection.readyState === 1 ? "ok" : "unavailable",
@@ -45,10 +52,6 @@ export function createApp(
   app.use("/api", limiter({ scope: "global", windowMs: 60_000, limit: 120 }));
   app.use(express.json({ limit: "32kb" }));
   app.use(cookieParser());
-  app.use("/api", (_req, res, next) => {
-    res.set("Cache-Control", "no-store");
-    next();
-  });
   app.use("/api", originGuard(config));
   app.get("/api/dashboard", authenticate, async (req: AuthRequest, res) => {
     const userId = new mongoose.Types.ObjectId(req.auth!.userId);

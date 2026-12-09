@@ -1,6 +1,6 @@
 # AI Course Builder
 
-A React/Vite learning interface backed by an Express API, MongoDB and server-side Gemini integration. Course generation is handled by a durable MongoDB-backed worker. See [SECURITY.md](SECURITY.md) and [DEPLOYMENT.md](DEPLOYMENT.md) before deployment. This project has not yet been verified end to end against real Gemini, SMTP, or a production deployment.
+A React/Vite learning interface backed by an Express API, MongoDB and server-side Gemini integration. Course generation is handled by a durable MongoDB-backed worker. See [SECURITY.md](SECURITY.md) and [DEPLOYMENT.md](DEPLOYMENT.md) before deployment. A Vercel project has been provisioned, but no complete production stack has been deployed or verified end to end against real Gemini, SMTP, Atlas, or hosting.
 
 ## Local setup
 
@@ -31,6 +31,6 @@ The API fails startup if MongoDB cannot be reached or does not support transacti
 - `server/src/`: API, Mongoose models, security middleware, transactional operations, mail, AI service and durable generation worker.
 - `src/`: React UI and API client.
 - `tests/` and `e2e/`: unit/UI/perimeter and database integration tests, plus an opt-in browser workflow.
-- `.github/workflows/ci.yml`, `render.yaml`: verification and deployment configuration.
+- `.github/workflows/ci.yml`, `render.yaml`, `vercel.json`: verification and opt-in deployment configuration. See [DEPLOYMENT.md](DEPLOYMENT.md) for provider setup, protected CI/CD, monitoring and release gates.
 
 See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for phase status and outstanding verification.
