@@ -11,12 +11,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { Brand, ErrorText, Icon, Layout } from "./components/ui";
+import { GenerationStatus } from "./components/GenerationStatus";
+import { submitGeneration } from "./generation";
 import {
   api,
   ApiError,
   setCsrf,
   type User,
-  type Course,
+  type CourseDetails,
   type CourseSummary,
 } from "./api";
 
@@ -37,152 +40,6 @@ const generation = z.object({
   language: z.string().trim().min(1, "Enter a language").max(300),
 });
 type Generation = z.infer<typeof generation>;
-function Icon({ name, size = 20 }: { name: string; size?: number }) {
-  const paths: Record<string, ReactNode> = {
-    spark: (
-      <>
-        <path d="m12 3 1.8 5.8L20 11l-6.2 2.2L12 19l-1.8-5.8L4 11l6.2-2.2L12 3Z" />
-        <path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z" />
-      </>
-    ),
-    grid: (
-      <>
-        <rect x="3" y="3" width="7" height="7" rx="1" />
-        <rect x="14" y="3" width="7" height="7" rx="1" />
-        <rect x="3" y="14" width="7" height="7" rx="1" />
-        <rect x="14" y="14" width="7" height="7" rx="1" />
-      </>
-    ),
-    book: (
-      <>
-        <path d="M4 5.5C7 4.3 9.5 4.6 12 6v14c-2.5-1.4-5-1.7-8-.5zM20 5.5c-3-1.2-5.5-.9-8 .5v14c2.5-1.4 5-1.7 8-.5z" />
-      </>
-    ),
-    user: (
-      <>
-        <circle cx="12" cy="8" r="3" />
-        <path d="M5 20a7 7 0 0 1 14 0" />
-      </>
-    ),
-    arrow: (
-      <>
-        <path d="M5 12h14M14 7l5 5-5 5" />
-      </>
-    ),
-    plus: <path d="M12 5v14M5 12h14" />,
-    check: <path d="m5 12 4 4L19 6" />,
-    clock: (
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7v5l3 2" />
-      </>
-    ),
-    logout: (
-      <>
-        <path d="M10 4H5v16h5M14 8l4 4-4 4M8 12h10" />
-      </>
-    ),
-  };
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[name]}
-    </svg>
-  );
-}
-function Brand() {
-  return (
-    <Link className="brand" to="/">
-      <span className="brand-mark">
-        <Icon name="spark" size={19} />
-      </span>
-      <span>
-        course<span className="brand-light">craft</span>
-        <small>AI LEARNING STUDIO</small>
-      </span>
-    </Link>
-  );
-}
-function ErrorText({ error }: { error: unknown }) {
-  return error ? (
-    <p role="alert" className="error">
-      {error instanceof Error ? error.message : String(error)}
-    </p>
-  ) : null;
-}
-function Layout({
-  user,
-  onLogout,
-  children,
-}: {
-  user: User;
-  onLogout: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <Brand />
-        <div className="side-label">WORKSPACE</div>
-        <nav className="side-nav">
-          <Link to="/dashboard">
-            <Icon name="grid" /> Dashboard
-          </Link>
-          <Link to="/dashboard">
-            <Icon name="book" /> My courses
-          </Link>
-          <Link to="/profile">
-            <Icon name="user" /> Profile & settings
-          </Link>
-        </nav>
-        <div className="side-tip">
-          <span className="tip-icon">
-            <Icon name="spark" />
-          </span>
-          <strong>
-            A little curiosity
-            <br />
-            goes a long way.
-          </strong>
-          <p>Turn what you want to learn into a path forward.</p>
-          <Link to="/create">
-            Create a course <Icon name="arrow" size={16} />
-          </Link>
-        </div>
-        <div className="side-user">
-          <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
-          <span>
-            <strong>{user.name}</strong>
-            <small>{user.email}</small>
-          </span>
-          <button onClick={onLogout} title="Log out" aria-label="Log out">
-            <Icon name="logout" size={18} />
-          </button>
-        </div>
-      </aside>
-      <main className="main">
-        <header className="mobile-header">
-          <Brand />
-          <nav>
-            <Link to="/dashboard">Courses</Link>
-            <Link to="/profile">Profile</Link>
-            <button onClick={onLogout}>Log out</button>
-          </nav>
-        </header>
-        {children}
-      </main>
-    </div>
-  );
-}
 function Landing({ user }: { user: User | null }) {
   return (
     <div className="landing">
@@ -257,9 +114,11 @@ function Landing({ user }: { user: User | null }) {
 function Auth({
   mode,
   onSession,
+  notice,
 }: {
   mode: "login" | "register";
   onSession: (s: Session) => void;
+  notice?: string;
 }) {
   const nav = useNavigate();
   const [error, setError] = useState("");
@@ -309,6 +168,11 @@ function Auth({
             ? "Pick up right where you left off."
             : "Create your account and start learning something new."}
         </p>
+        {notice && (
+          <p role="status" className="notice">
+            {notice}
+          </p>
+        )}
         {message ? (
           <p role="status">{message}</p>
         ) : (
@@ -382,7 +246,13 @@ function Auth({
     </div>
   );
 }
-function Dashboard({ user }: { user: User }) {
+function Dashboard({
+  user,
+  library = false,
+}: {
+  user: User;
+  library?: boolean;
+}) {
   const [page, setPage] = useState(1);
   const stats = useQuery({
     queryKey: ["dashboard"],
@@ -403,49 +273,57 @@ function Dashboard({ user }: { user: User }) {
       <div className="topline">
         <div>
           <div className="breadcrumbs">
-            WORKSPACE <span>/</span> DASHBOARD
+            WORKSPACE <span>/</span> {library ? "MY COURSES" : "DASHBOARD"}
           </div>
           <h1>
-            Good to see you, {user.name.split(" ")[0]}{" "}
-            <span className="wave">✳</span>
+            {library
+              ? "Your course library"
+              : `Good to see you, ${user.name.split(" ")[0]}`}{" "}
+            {!library && <span className="wave">✳</span>}
           </h1>
-          <p>Ready to learn something new today?</p>
+          <p>
+            {library
+              ? "All your learning paths, in one place."
+              : "Ready to learn something new today?"}
+          </p>
         </div>
         <Link className="button" to="/create">
           <Icon name="plus" size={18} /> Create course
         </Link>
       </div>
-      <div className="welcome-banner">
-        <div className="banner-copy">
-          <span className="banner-label">
-            <Icon name="spark" size={15} /> YOUR NEXT CHAPTER
-          </span>
-          <h2>
-            Big ideas start
-            <br />
-            <em>with a little curiosity.</em>
-          </h2>
-          <p>
-            Whatever you’re curious about, there’s a path to get you there.
-            Let’s build yours.
-          </p>
-          <Link to="/create" className="button light">
-            Create a new course <Icon name="arrow" size={17} />
-          </Link>
-        </div>
-        <div className="banner-art" aria-hidden="true">
-          <div className="orbit orbit-one" />
-          <div className="orbit orbit-two" />
-          <div className="art-star">✳</div>
-          <div className="art-card art-card-one">
-            ✦<br />
-            <span>STAY CURIOUS</span>
+      {!library && (
+        <div className="welcome-banner">
+          <div className="banner-copy">
+            <span className="banner-label">
+              <Icon name="spark" size={15} /> YOUR NEXT CHAPTER
+            </span>
+            <h2>
+              Big ideas start
+              <br />
+              <em>with a little curiosity.</em>
+            </h2>
+            <p>
+              Whatever you’re curious about, there’s a path to get you there.
+              Let’s build yours.
+            </p>
+            <Link to="/create" className="button light">
+              Create a new course <Icon name="arrow" size={17} />
+            </Link>
           </div>
-          <div className="art-card art-card-two">
-            <Icon name="book" size={28} />
+          <div className="banner-art" aria-hidden="true">
+            <div className="orbit orbit-one" />
+            <div className="orbit orbit-two" />
+            <div className="art-star">✳</div>
+            <div className="art-card art-card-one">
+              ✦<br />
+              <span>STAY CURIOUS</span>
+            </div>
+            <div className="art-card art-card-two">
+              <Icon name="book" size={28} />
+            </div>
           </div>
         </div>
-      </div>
+      )}
       <div className="stats-row">
         <div>
           <strong>{stats.data?.courses ?? "—"}</strong>
@@ -512,9 +390,17 @@ function Dashboard({ user }: { user: User }) {
               <p>
                 {c.description ||
                   (c.status === "failed"
-                    ? "Generation failed. Please create a new course."
+                    ? "Generation failed. Open this course to try again."
                     : "Your course is being prepared.")}
               </p>
+              {c.overallProgress !== undefined && (
+                <div className="card-progress">
+                  <span>{c.overallProgress}% complete</span>
+                  <div className="progress-track">
+                    <span style={{ width: `${c.overallProgress}%` }} />
+                  </div>
+                </div>
+              )}
               <div className="card-bottom">
                 Open course <Icon name="arrow" size={16} />
               </div>
@@ -538,7 +424,7 @@ function Dashboard({ user }: { user: User }) {
 }
 function CreateCourse() {
   const nav = useNavigate();
-  const pendingKey = useRef<{ payload: string; key: string } | null>(null);
+  const submitting = useRef(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const {
@@ -560,25 +446,17 @@ function CreateCourse() {
     },
   });
   async function submit(data: Generation) {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
-      const payload = JSON.stringify(data);
-      if (!pendingKey.current || pendingKey.current.payload !== payload)
-        pendingKey.current = { payload, key: crypto.randomUUID() };
-      const response = await api<{ id: string; status: string }>(
-        "/courses/generate",
-        {
-          method: "POST",
-          headers: { "Idempotency-Key": pendingKey.current.key },
-          body: payload,
-        },
-      );
+      const response = await submitGeneration(data);
       nav(`/courses/${response.id}`);
     } catch (e) {
-      if (e instanceof ApiError && e.status !== 409) pendingKey.current = null;
-      setError((e as Error).message);
+      setError(e instanceof Error ? e.message : "Unable to start generation");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -688,7 +566,7 @@ function CreateCourse() {
         </div>
         {busy && (
           <p role="status" className="form-note">
-            This can take a minute or two. Please keep this page open.
+            Starting your course. You can leave once it is queued.
           </p>
         )}
       </form>
@@ -709,8 +587,16 @@ function CoursePage() {
   } | null>(null);
   const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const { data, error, isLoading, refetch } = useQuery({
+    queryKey: ["course", id],
+    queryFn: () => api<CourseDetails>(`/courses/${id}`),
+    refetchInterval: (q) =>
+      q.state.data?.status === "generating" ? 5000 : false,
+  });
   const history = useQuery({
     queryKey: ["attempts", id],
+    enabled: data?.status === "completed",
     queryFn: () =>
       api<{
         attempts: {
@@ -721,12 +607,6 @@ function CoursePage() {
         }[];
       }>(`/courses/${id}/attempts`),
   });
-  const { data, error, isLoading } = useQuery({
-    queryKey: ["course", id],
-    queryFn: () => api<Course>(`/courses/${id}`),
-    refetchInterval: (q) =>
-      q.state.data?.status === "generating" ? 5000 : false,
-  });
   const complete = useMutation({
     mutationFn: () =>
       api(`/courses/${id}/lessons/${mi}/${li}/complete`, {
@@ -734,6 +614,8 @@ function CoursePage() {
         body: "{}",
       }),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["courses"] });
       void qc.invalidateQueries({ queryKey: ["course", id] });
       setMessage("Lesson marked complete.");
     },
@@ -743,6 +625,7 @@ function CoursePage() {
     mutationFn: () => api(`/courses/${id}`, { method: "DELETE", body: "{}" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["courses"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
       nav("/dashboard");
     },
     onError: (e) => setMessage(e.message),
@@ -763,6 +646,7 @@ function CoursePage() {
     onSuccess: (r) => {
       setResult(r);
       void qc.invalidateQueries({ queryKey: ["attempts", id] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
     onError: (e) => setMessage(e.message),
   });
@@ -782,37 +666,22 @@ function CoursePage() {
           ← Dashboard
         </Link>
         <ErrorText error={error} />
+        <button className="button secondary" onClick={() => void refetch()}>
+          Try again
+        </button>
       </div>
     );
   if (!data) return null;
   if (data.status !== "completed")
     return (
-      <div className="content">
-        <Link className="back-link" to="/dashboard">
-          ← Dashboard
-        </Link>
-        <div className="empty">
-          <h2>
-            {data.status === "generating"
-              ? "Your course is being prepared"
-              : "Course generation failed"}
-          </h2>
-          <p>
-            {data.status === "generating"
-              ? "This page will update automatically."
-              : "Please return to the dashboard and try creating a new course."}
-          </p>
-          <button
-            className="button secondary"
-            onClick={() => {
-              if (confirm("Delete this course?")) del.mutate();
-            }}
-          >
-            Delete course
-          </button>
-          <ErrorText error={message} />
-        </div>
-      </div>
+      <GenerationStatus
+        course={data}
+        deleting={del.isPending}
+        error={message}
+        onDelete={() => {
+          if (confirm("Delete this course?")) del.mutate();
+        }}
+      />
     );
   const mod = data.content.modules[mi];
   const lesson = mod.lessons[li];
@@ -855,7 +724,9 @@ function CoursePage() {
             className="form-panel edit-form"
             onSubmit={async (e) => {
               e.preventDefault();
+              if (editBusy) return;
               const form = new FormData(e.currentTarget);
+              setEditBusy(true);
               try {
                 await api(`/courses/${id}`, {
                   method: "PATCH",
@@ -870,6 +741,8 @@ function CoursePage() {
                 setMessage("Course details updated.");
               } catch (e) {
                 setMessage((e as Error).message);
+              } finally {
+                setEditBusy(false);
               }
             }}
           >
@@ -891,7 +764,9 @@ function CoursePage() {
                 maxLength={2000}
               />
             </label>
-            <button className="button">Save details</button>
+            <button className="button" disabled={editBusy}>
+              {editBusy ? "Saving…" : "Save details"}
+            </button>
           </form>
         )}
       </>
@@ -900,7 +775,14 @@ function CoursePage() {
           <strong>Your progress</strong>
           <span>{data.progress.overallProgress}% complete</span>
         </div>
-        <div className="progress-track">
+        <div
+          className="progress-track"
+          role="progressbar"
+          aria-label="Course progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={data.progress.overallProgress}
+        >
           <span style={{ width: `${data.progress.overallProgress}%` }} />
         </div>
         <small>
@@ -915,6 +797,7 @@ function CoursePage() {
             <div key={i}>
               <button
                 className={`module-button ${mi === i ? "selected" : ""}`}
+                aria-expanded={mi === i}
                 onClick={() => chooseModule(i)}
               >
                 <span>{String(i + 1).padStart(2, "0")}</span>
@@ -925,6 +808,7 @@ function CoursePage() {
                   {m.lessons.map((l, j) => (
                     <button
                       className={!quiz && li === j ? "active" : ""}
+                      aria-current={!quiz && li === j ? "step" : undefined}
                       key={j}
                       onClick={() => {
                         setLi(j);
@@ -942,6 +826,7 @@ function CoursePage() {
                   ))}
                   <button
                     className={quiz ? "active" : ""}
+                    aria-current={quiz ? "step" : undefined}
                     onClick={() => {
                       setQuiz(true);
                       setAnswers([]);
@@ -1006,6 +891,7 @@ function CoursePage() {
                     <label key={j}>
                       <input
                         type="radio"
+                        disabled={!!result}
                         name={`question-${i}`}
                         checked={answers[i] === option}
                         onChange={() =>
@@ -1036,7 +922,18 @@ function CoursePage() {
                 </fieldset>
               ))}
               {result ? (
-                <div className="quiz-score">Your score: {result.score}%</div>
+                <div className="quiz-score">
+                  Your score: {result.score}%{" "}
+                  <button
+                    className="sub-link retry-quiz"
+                    onClick={() => {
+                      setResult(null);
+                      setAnswers([]);
+                    }}
+                  >
+                    Try quiz again
+                  </button>
+                </div>
               ) : (
                 <button
                   className="button"
@@ -1132,6 +1029,15 @@ function Profile({
         </button>
         {message && <p role="status">{message}</p>}
       </form>
+      <section className="form-panel settings-panel">
+        <h2>Account security</h2>
+        <p>
+          Request a secure password reset link to your verified email address.
+        </p>
+        <Link className="button secondary" to="/forgot-password">
+          Reset password
+        </Link>
+      </section>
     </div>
   );
 }
@@ -1313,6 +1219,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
   const [sessionError, setSessionError] = useState("");
+  const [notice, setNotice] = useState("");
   const qc = useQueryClient();
   useEffect(() => {
     api<Session>("/auth/session")
@@ -1328,10 +1235,22 @@ export default function App() {
       })
       .finally(() => setReady(true));
   }, []);
+  useEffect(() => {
+    const expired = () => {
+      setUser(null);
+      setCsrf("");
+      qc.clear();
+      setSessionError("");
+      setNotice("Your session has expired. Please log in again.");
+    };
+    window.addEventListener("session-expired", expired);
+    return () => window.removeEventListener("session-expired", expired);
+  }, [qc]);
   function onSession(s: Session) {
     setCsrf(s.csrfToken);
     setUser(s.user);
     setSessionError("");
+    setNotice("");
   }
   async function logout() {
     try {
@@ -1339,22 +1258,21 @@ export default function App() {
       setUser(null);
       setCsrf("");
       qc.clear();
-    } catch {
-      setSessionError("Could not log out. Please try again.");
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401))
+        setNotice("Could not log out. Please try again.");
     }
   }
   if (!ready)
     return <div className="initial-loading">Loading your learning space…</div>;
-  if (sessionError)
-    return (
-      <div className="initial-loading" role="alert">
-        {sessionError}{" "}
-        <button onClick={() => location.reload()}>Refresh</button>
-      </div>
-    );
   const wrap = (node: ReactNode) =>
-    user ? (
-      <Layout user={user} onLogout={() => void logout()}>
+    sessionError ? (
+      <div className="initial-loading" role="alert">
+        {sessionError} <button onClick={() => location.reload()}>Retry</button>{" "}
+        <Link to="/">Back to home</Link>
+      </div>
+    ) : user ? (
+      <Layout user={user} onLogout={() => void logout()} notice={notice}>
         {node}
       </Layout>
     ) : (
@@ -1369,7 +1287,7 @@ export default function App() {
           user ? (
             <Navigate to="/dashboard" replace />
           ) : (
-            <Auth mode="login" onSession={onSession} />
+            <Auth mode="login" onSession={onSession} notice={notice} />
           )
         }
       />
@@ -1396,6 +1314,10 @@ export default function App() {
       <Route
         path="/dashboard"
         element={wrap(user && <Dashboard user={user} />)}
+      />
+      <Route
+        path="/library"
+        element={wrap(user && <Dashboard user={user} library />)}
       />
       <Route path="/create" element={wrap(<CreateCourse />)} />
       <Route path="/courses/:id" element={wrap(<CoursePage />)} />

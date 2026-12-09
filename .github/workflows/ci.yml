@@ -37,4 +37,28 @@ jobs:
           trap 'kill $pid || true' EXIT
           for i in $(seq 1 20); do curl --fail --silent http://localhost:4000/api/health && exit 0; sleep 1; done
           exit 1
+      - name: Install browser for integration tests
+        run: npx playwright install --with-deps chromium
+      - name: Exercise frontend with real API and disposable MongoDB
+        env:
+          NODE_ENV: test
+          E2E_TEST_HARNESS: "1"
+          E2E_BASE_URL: http://127.0.0.1:4175
+          PORT: "4175"
+          MONGODB_URI: mongodb://127.0.0.1:27017/course_builder_browser_test?replicaSet=rs0&directConnection=true
+          CLIENT_ORIGINS: http://127.0.0.1:4175
+          PUBLIC_APP_URL: http://127.0.0.1:4175
+          GEMINI_API_KEY: test-key
+          GEMINI_MODEL: test-model
+          SMTP_HOST: invalid.example
+          SMTP_USER: test
+          SMTP_PASSWORD: test
+          MAIL_FROM: test@example.com
+        run: |
+          npx tsx tests/e2e-server.ts > /tmp/course-test-harness.log 2>&1 &
+          pid=$!
+          trap 'kill $pid || true' EXIT
+          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:4175/api/health && break; sleep 1; done
+          curl --fail --silent http://127.0.0.1:4175/api/health
+          if ! npm run test:e2e; then cat /tmp/course-test-harness.log; exit 1; fi
       - run: npm audit --audit-level=high

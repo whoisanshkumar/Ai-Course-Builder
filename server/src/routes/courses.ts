@@ -70,9 +70,18 @@ export function courseRoutes(config: Config) {
       .skip((page - 1) * limit)
       .limit(limit)
       .select(
-        "topic generationStatus content.title content.description content.difficulty createdAt failureCode",
+        "topic generationStatus content.title content.description content.difficulty content.modules.lessons.title createdAt failureCode",
       )
       .lean();
+    const progress = await Progress.find({
+      userId: req.auth!.userId,
+      courseId: { $in: items.map((item) => item._id) },
+    })
+      .select("courseId completedLessons")
+      .lean();
+    const progressByCourse = new Map(
+      progress.map((p) => [String(p.courseId), p.completedLessons.length]),
+    );
     res.json({
       items: items.map((c) => ({
         id: String(c._id),
@@ -83,6 +92,22 @@ export function courseRoutes(config: Config) {
         difficulty: c.content?.difficulty,
         createdAt: c.createdAt,
         error: c.failureCode,
+        overallProgress:
+          c.generationStatus === "completed" && c.content?.modules
+            ? Math.round(
+                Math.min(
+                  1,
+                  (progressByCourse.get(String(c._id)) || 0) /
+                    Math.max(
+                      1,
+                      c.content.modules.reduce(
+                        (n, m) => n + m.lessons.length,
+                        0,
+                      ),
+                    ),
+                ) * 100,
+              )
+            : undefined,
       })),
       page,
       hasMore: items.length === limit,
@@ -151,12 +176,22 @@ export function courseRoutes(config: Config) {
   });
   router.get("/:id", async (req: AuthRequest, res) => {
     const course = res.locals.course;
-    if (course.generationStatus !== "completed")
+    if (course.generationStatus !== "completed") {
+      const job = await GenerationJob.findOne({
+        courseId: course._id,
+        userId: req.auth!.userId,
+      })
+        .select("state attempts")
+        .lean();
+      const request = generationInput.safeParse(course.request);
       return res.json({
         id: String(course._id),
         status: course.generationStatus,
         error: course.failureCode,
+        job: job ? { state: job.state, attempts: job.attempts } : null,
+        request: request.success ? request.data : null,
       });
+    }
     const content = courseOutput.parse(course.content);
     const progress = await Progress.findOne({
       userId: req.auth!.userId,

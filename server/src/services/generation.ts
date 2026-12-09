@@ -159,7 +159,10 @@ export async function processOneGeneration(
   }
   return true;
 }
-export function startGenerationWorker(config: Config) {
+export function startGenerationWorker(
+  config: Config,
+  generate = generateCourse,
+) {
   let stopping = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
@@ -167,7 +170,7 @@ export function startGenerationWorker(config: Config) {
     if (stopping) return;
     pending = (async () => {
       try {
-        const found = await processOneGeneration(config);
+        const found = await processOneGeneration(config, generate);
         if (!stopping) timer = setTimeout(tick, found ? 0 : 2000);
       } catch {
         log("error", "generation_worker_error");

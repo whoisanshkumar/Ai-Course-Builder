@@ -30,7 +30,11 @@ const tokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const genericVerification =
   "If the account can be verified, instructions will be sent.";
 const genericReset = "If the account exists, reset instructions will be sent.";
-export function authRoutes(config: Config, limiter: LimiterFactory) {
+export function authRoutes(
+  config: Config,
+  limiter: LimiterFactory,
+  sendMail: typeof sendTokenMail = sendTokenMail,
+) {
   const router = Router();
   for (const route of [
     "/register",
@@ -94,7 +98,7 @@ export function authRoutes(config: Config, limiter: LimiterFactory) {
         verificationHash: hash(token),
         verificationExpires: new Date(Date.now() + 24 * 60 * 60_000),
       });
-      await sendTokenMail(config, parsed.data.email, "verify", token);
+      await sendMail(config, parsed.data.email, "verify", token);
     } catch (e) {
       if ((e as { code?: number }).code !== 11000) throw e;
     }
@@ -121,7 +125,7 @@ export function authRoutes(config: Config, limiter: LimiterFactory) {
       { new: true },
     );
     if (user) {
-      const sent = await sendTokenMail(config, user.email, "verify", token);
+      const sent = await sendMail(config, user.email, "verify", token);
       if (!sent)
         await User.updateOne(
           { _id: user._id, verificationHash: tokenHash },
@@ -253,7 +257,7 @@ export function authRoutes(config: Config, limiter: LimiterFactory) {
       { new: true },
     );
     if (user) {
-      const sent = await sendTokenMail(config, user.email, "reset", token);
+      const sent = await sendMail(config, user.email, "reset", token);
       if (!sent)
         await User.updateOne(
           { _id: user._id, resetHash: tokenHash },

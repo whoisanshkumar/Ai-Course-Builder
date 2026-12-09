@@ -6,9 +6,13 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "../src/App";
+import { setCsrf } from "../src/api";
+import { webcrypto } from "node:crypto";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  setCsrf("");
+  sessionStorage.clear();
 });
 function renderAt(path: string) {
   return render(
@@ -100,6 +104,107 @@ describe("browser flows", () => {
       "Email verified",
     );
     expect(window.location.hash).toBe("");
+  });
+  it("loads real dashboard data and shows progress", async () => {
+    const fetcher = vi.fn((path: string) => {
+      if (path === "/api/auth/session")
+        return reply(200, {
+          user: { id: "1", name: "Alice", email: "alice@example.com" },
+          csrfToken: "abc",
+        });
+      if (path === "/api/dashboard")
+        return reply(200, { courses: 1, completedLessons: 1, attempts: 2 });
+      return reply(200, {
+        items: [
+          {
+            id: "course-1",
+            topic: "TypeScript",
+            status: "completed",
+            title: "Learn TypeScript",
+            description: "A course",
+            createdAt: "2026-01-01",
+            overallProgress: 50,
+          },
+        ],
+        hasMore: false,
+      });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    renderAt("/library");
+    expect(
+      await screen.findByRole("heading", { name: "Your course library" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("50% complete")).toBeInTheDocument();
+  });
+  it("redirects to login when an authenticated API call reports session expiry", async () => {
+    const fetcher = vi.fn((path: string) =>
+      path === "/api/auth/session"
+        ? reply(200, {
+            user: { id: "1", name: "Alice", email: "alice@example.com" },
+            csrfToken: "abc",
+          })
+        : reply(401, { error: "Authentication required" }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    renderAt("/dashboard");
+    expect(
+      await screen.findByText("Your session has expired. Please log in again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Welcome back." }),
+    ).toBeInTheDocument();
+  });
+  it("retries a failed generation with the saved request", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const request = {
+      topic: "TypeScript",
+      title: "Learn TypeScript",
+      description: "",
+      targetAudience: "Beginners",
+      difficulty: "Beginner",
+      learningObjectives: "Use types",
+      duration: "2 weeks",
+      moduleCount: 1,
+      language: "English",
+    };
+    const fetcher = vi.fn((path: string, options?: RequestInit) => {
+      if (path === "/api/auth/session")
+        return reply(200, {
+          user: { id: "1", name: "Alice", email: "alice@example.com" },
+          csrfToken: "abc",
+        });
+      if (path === "/api/courses/failed")
+        return reply(200, {
+          id: "failed",
+          status: "failed",
+          job: { state: "failed", attempts: 3 },
+          request,
+        });
+      if (path === "/api/courses/generate" && options?.method === "POST")
+        return reply(202, { id: "new", status: "generating" });
+      if (path === "/api/courses/new")
+        return reply(200, {
+          id: "new",
+          status: "generating",
+          job: { state: "queued", attempts: 0 },
+          request,
+        });
+      return reply(404, { error: "Not found" });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    renderAt("/courses/failed");
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: /retry generation/i }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Waiting in the queue" }),
+    ).toBeInTheDocument();
+    const post = fetcher.mock.calls.find(
+      ([path]) => path === "/api/courses/generate",
+    );
+    expect(JSON.parse(post![1]!.body as string)).toEqual(request);
+    expect(new Headers(post![1]!.headers).get("Idempotency-Key")).toBeTruthy();
   });
   it("validates the course form without making a generation request", async () => {
     const fetcher = vi.fn(() =>

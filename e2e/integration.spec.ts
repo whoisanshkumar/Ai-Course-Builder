@@ -1,0 +1,69 @@
+import { test, expect } from "@playwright/test";
+test.skip(
+  process.env.E2E_TEST_HARNESS !== "1",
+  "Requires the explicitly enabled disposable test harness.",
+);
+test("real API: register, verify, generate, learn, quiz and log out on mobile", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const email = `learner-${Date.now()}@example.com`,
+    password = "test password at least twelve";
+  await page.goto("/register");
+  await page.getByLabel("Full name").fill("Test Learner");
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "instructions will be sent",
+  );
+  const mail = await request.get(`/__test/token/${encodeURIComponent(email)}`);
+  expect(mail.ok()).toBeTruthy();
+  const { token } = await mail.json();
+  await page.goto(`/verify-email#${token}`);
+  await page.getByRole("button", { name: "Verify email" }).click();
+  await expect(page.getByRole("status")).toContainText("Email verified");
+  await page.getByRole("link", { name: "Back to log in" }).click();
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: /Good to see you/ }),
+  ).toBeVisible();
+  await page
+    .getByRole("link", { name: "Create course", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("Topic").fill("TypeScript");
+  await page.getByLabel("Course title").fill("Learn TypeScript");
+  await page.getByLabel("Target audience").fill("New developers");
+  await page.getByLabel("Learning objectives").fill("Understand types");
+  await page.getByLabel("Preferred duration").fill("2 weeks");
+  await page.getByLabel("Number of modules").selectOption("1");
+  await page.getByRole("button", { name: "Generate my course" }).click();
+  await expect(
+    page.getByRole("button", { name: "Mark as complete" }),
+  ).toBeVisible({ timeout: 30000 });
+  await page.getByRole("button", { name: "Mark as complete" }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "Course progress" }),
+  ).toHaveAttribute("aria-valuenow", "100");
+  await page.getByRole("button", { name: "Module quiz" }).click();
+  await page.getByLabel("Types", { exact: true }).check();
+  await page.getByRole("button", { name: "Submit answers" }).click();
+  await expect(page.getByText("Your score: 100%")).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("progressbar", { name: "Course progress" }),
+  ).toHaveAttribute("aria-valuenow", "100");
+  await page.getByRole("link", { name: "Courses", exact: true }).click();
+  await expect(page.getByText("100% complete")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page).toHaveURL(/login/);
+});

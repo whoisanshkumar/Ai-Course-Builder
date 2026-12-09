@@ -144,6 +144,11 @@ describe.skipIf(!uri)(
         .send(input);
       expect(again.status).toBe(202);
       expect(again.body.id).toBe(id);
+      const pending = await a.get(`/api/courses/${id}`);
+      expect(pending.status).toBe(200);
+      expect(pending.body.job.state).toBe("queued");
+      expect(pending.body.request.topic).toBe(input.topic);
+      expect((await b.get(`/api/courses/${id}`)).status).toBe(404);
       expect(await Course.countDocuments()).toBe(1);
       expect(await GenerationJob.countDocuments({ state: "queued" })).toBe(1);
       expect(await Quota.findOne().then((q) => q?.count)).toBe(1);
@@ -185,6 +190,13 @@ describe.skipIf(!uri)(
         .send({ answers: ["Types"] });
       expect(q.body.score).toBe(100);
       expect(await QuizAttempt.countDocuments()).toBe(1);
+      const library = await a.get("/api/courses");
+      expect(
+        library.body.items.find((item: { id: string }) => item.id === id)
+          .overallProgress,
+      ).toBe(100);
+      expect(JSON.stringify(library.body)).not.toContain("correctAnswer");
+
       expect(
         (await a.get(`/api/courses/${id}`)).body.progress.overallProgress,
       ).toBe(100);

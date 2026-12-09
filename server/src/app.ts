@@ -6,6 +6,7 @@ import cookieParser from "cookie-parser";
 import { randomUUID } from "node:crypto";
 import { mongoLimiter, type LimiterFactory } from "./middleware/rate-limit.js";
 import { log } from "./utils/log.js";
+import { sendTokenMail } from "./services/mail.js";
 import mongoose from "mongoose";
 import type { Config } from "./config/env.js";
 import { originGuard } from "./middleware/security.js";
@@ -15,7 +16,7 @@ import { authenticate, type AuthRequest } from "./middleware/security.js";
 import { Course, Progress, QuizAttempt } from "./models/index.js";
 export function createApp(
   config: Config,
-  options: { limiter?: LimiterFactory } = {},
+  options: { limiter?: LimiterFactory; sendMail?: typeof sendTokenMail } = {},
 ) {
   const limiter = options.limiter || mongoLimiter;
   const app = express();
@@ -69,7 +70,7 @@ export function createApp(
       completedLessons: progress[0]?.completedLessons || 0,
     });
   });
-  app.use("/api/auth", authRoutes(config, limiter));
+  app.use("/api/auth", authRoutes(config, limiter, options.sendMail));
   app.use("/api/courses", courseRoutes(config));
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
   if (config.NODE_ENV === "production") {
