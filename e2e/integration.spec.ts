@@ -88,8 +88,24 @@ test("real API: register, verify, generate, learn, quiz and log out on mobile", 
   await expect(page.getByRole("status")).toContainText("Profile updated");
   await page.getByRole("button", { name: "Log out", exact: true }).click();
   await expect(page).toHaveURL(/login/);
+  await page.getByRole("link", { name: "Forgot password?" }).click();
   await page.getByLabel("Email address").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(page.getByRole("status")).toContainText(
+    "reset instructions will be sent",
+  );
+  const resetMail = await request.get(
+    `/__test/token/reset/${encodeURIComponent(email)}`,
+  );
+  expect(resetMail.ok()).toBeTruthy();
+  const reset = await resetMail.json();
+  await page.goto(`/reset-password#${reset.token}`);
+  await page.getByLabel("New password").fill("new secure password 123");
+  await page.getByRole("button", { name: "Update password" }).click();
+  await expect(page.getByRole("status")).toContainText("Password updated");
+  await page.getByRole("link", { name: "Back to log in" }).click();
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password").fill("new secure password 123");
   await page.getByRole("button", { name: "Log in", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: /Good to see you, Updated/ }),

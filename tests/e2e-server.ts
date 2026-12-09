@@ -42,7 +42,13 @@ await Promise.all(
 const mail = new Map<string, string>();
 const wrapper = express();
 wrapper.get("/__test/token/:email", (req, res) => {
-  const token = mail.get(req.params.email);
+  const token = mail.get(`verify:${req.params.email}`);
+  return token
+    ? res.json({ token })
+    : res.status(404).json({ error: "No test email" });
+});
+wrapper.get("/__test/token/:kind/:email", (req, res) => {
+  const token = mail.get(`${req.params.kind}:${req.params.email}`);
   return token
     ? res.json({ token })
     : res.status(404).json({ error: "No test email" });
@@ -50,7 +56,7 @@ wrapper.get("/__test/token/:email", (req, res) => {
 wrapper.use(
   createApp(config, {
     sendMail: async (_config, to, kind, token) => {
-      if (kind === "verify") mail.set(to, token);
+      mail.set(`${kind}:${to}`, token);
       return true;
     },
   }),

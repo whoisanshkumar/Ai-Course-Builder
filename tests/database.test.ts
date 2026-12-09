@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import mongoose from "mongoose";
 import request from "supertest";
+import bcrypt from "bcryptjs";
+import { hash } from "../server/src/middleware/security";
 import { content, input } from "./fixtures";
 const sent = vi.hoisted(() => new Map<string, string>());
 vi.mock("../server/src/services/mail.js", () => ({
@@ -118,6 +120,40 @@ describe.skipIf(!uri)(
         else tokenB = logged.body.csrfToken;
       }
     }, 30000);
+    it("hashes passwords, prevents duplicate accounts and rejects expired sessions", async () => {
+      const alice = await User.findOne({ email: "alice@example.com" }).select(
+        "+passwordHash",
+      );
+      expect(alice?.passwordHash).not.toBe("correct horse battery");
+      expect(
+        await bcrypt.compare("correct horse battery", alice!.passwordHash),
+      ).toBe(true);
+      const duplicate = await request(app)
+        .post("/api/auth/register")
+        .set("Origin", origin)
+        .send({
+          name: "Impostor",
+          email: "ALICE@example.com",
+          password: "another secure password",
+        });
+      expect(duplicate.status).toBe(202);
+      expect(await User.countDocuments({ email: "alice@example.com" })).toBe(1);
+      expect((await User.findById(alice!._id))?.name).toBe("Alice");
+      const expiredToken = "f".repeat(64);
+      await Session.create({
+        userId: alice!._id,
+        tokenHash: hash(expiredToken),
+        csrf: "csrf",
+        expiresAt: new Date(Date.now() - 60_000),
+      });
+      expect(
+        (
+          await request(app)
+            .get("/api/auth/session")
+            .set("Cookie", `session=${expiredToken}`)
+        ).status,
+      ).toBe(401);
+    }, 30000);
     it("enforces CSRF, atomically queues once and persists generated content", async () => {
       expect(
         (
@@ -144,6 +180,13 @@ describe.skipIf(!uri)(
         .send(input);
       expect(again.status).toBe(202);
       expect(again.body.id).toBe(id);
+      const conflicting = await a
+        .post("/api/courses/generate")
+        .set("Origin", origin)
+        .set("X-CSRF-Token", tokenA)
+        .set("Idempotency-Key", key)
+        .send({ ...input, topic: "Different request" });
+      expect(conflicting.status).toBe(409);
       const pending = await a.get(`/api/courses/${id}`);
       expect(pending.status).toBe(200);
       expect(pending.body.job.state).toBe("queued");
@@ -171,6 +214,34 @@ describe.skipIf(!uri)(
             .send({})
         ).status,
       ).toBe(404);
+      expect((await b.get(`/api/courses/${id}/attempts`)).status).toBe(404);
+      expect(
+        (
+          await b
+            .patch(`/api/courses/${id}`)
+            .set("Origin", origin)
+            .set("X-CSRF-Token", tokenB)
+            .send({ title: "Other", description: "Other" })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await b
+            .delete(`/api/courses/${id}`)
+            .set("Origin", origin)
+            .set("X-CSRF-Token", tokenB)
+            .send({})
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await b
+            .post(`/api/courses/${id}/modules/0/quiz`)
+            .set("Origin", origin)
+            .set("X-CSRF-Token", tokenB)
+            .send({ answers: ["Types"] })
+        ).status,
+      ).toBe(404);
       const r = await a.get(`/api/courses/${id}`);
       expect(r.status).toBe(200);
       expect(JSON.stringify(r.body)).not.toContain("correctAnswer");
@@ -189,7 +260,24 @@ describe.skipIf(!uri)(
         .set("X-CSRF-Token", tokenA)
         .send({ answers: ["Types"] });
       expect(q.body.score).toBe(100);
-      expect(await QuizAttempt.countDocuments()).toBe(1);
+      expect(q.body.results[0].explanation).toBe(
+        content.modules[0].quiz.questions[0].explanation,
+      );
+      const invalid = await a
+        .post(`/api/courses/${id}/modules/0/quiz`)
+        .set("Origin", origin)
+        .set("X-CSRF-Token", tokenA)
+        .send({ answers: ["not an option"] });
+      expect(invalid.status).toBe(400);
+      const wrong = await a
+        .post(`/api/courses/${id}/modules/0/quiz`)
+        .set("Origin", origin)
+        .set("X-CSRF-Token", tokenA)
+        .send({ answers: ["Nothing"] });
+      expect(wrong.status).toBe(200);
+      expect(wrong.body.score).toBe(0);
+      expect(wrong.body.results[0].correct).toBe(false);
+      expect(await QuizAttempt.countDocuments()).toBe(2);
       const library = await a.get("/api/courses");
       expect(
         library.body.items.find((item: { id: string }) => item.id === id)
@@ -307,6 +395,46 @@ describe.skipIf(!uri)(
       expect(await Course.countDocuments({ userId: bob!._id })).toBe(3);
       expect(await GenerationJob.countDocuments({ userId: bob!._id })).toBe(3);
     }, 30000);
+    it("paginates owned courses and preserves progress across reconnect", async () => {
+      const alice = await User.findOne({ email: "alice@example.com" });
+      const docs = Array.from({ length: 13 }, (_, i) => ({
+        userId: alice!._id,
+        idempotencyKey: `pagination-${i}`,
+        requestHash: `pagination-${i}`,
+        topic: `Pagination ${i}`,
+        learningObjectives: "Test",
+        generationStatus: "completed",
+        content,
+        request: input,
+      }));
+      await Course.insertMany(docs);
+      const page1 = await a.get("/api/courses?page=1");
+      const page2 = await a.get("/api/courses?page=2");
+      expect(page1.status).toBe(200);
+      expect(page1.body.items).toHaveLength(12);
+      expect(page1.body.hasMore).toBe(true);
+      const firstIds = new Set(
+        page1.body.items.map((item: { id: string }) => item.id),
+      );
+      expect(page2.body.items.length).toBeGreaterThan(0);
+      expect(
+        page2.body.items.every(
+          (item: { id: string }) => !firstIds.has(item.id),
+        ),
+      ).toBe(true);
+      await mongoose.disconnect();
+      await mongoose.connect(uri!);
+      const after = await a.get(`/api/courses/${id}`);
+      expect(after.status).toBe(200);
+      expect(after.body.progress.overallProgress).toBe(100);
+      expect(
+        (await a.get(`/api/courses/${id}/attempts`)).body.attempts,
+      ).toHaveLength(2);
+      await Course.deleteMany({
+        userId: alice!._id,
+        idempotencyKey: { $in: docs.map((d) => d.idempotencyKey) },
+      });
+    }, 30000);
     it("atomically resets password and invalidates existing sessions", async () => {
       const r = await a
         .post("/api/auth/forgot-password")
@@ -346,6 +474,7 @@ describe.skipIf(!uri)(
       ).toBe(200);
     }, 30000);
     it("shares rate limits across independent application instances", async () => {
+      await RateCounter.deleteMany({});
       const second = createApp(config);
       for (let i = 0; i < 20; i++) {
         const r = await request(i % 2 ? app : second)
