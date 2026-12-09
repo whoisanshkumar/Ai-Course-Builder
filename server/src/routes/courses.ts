@@ -2,14 +2,20 @@ import { Router } from "express";
 import { z } from "zod";
 import mongoose from "mongoose";
 import type { Config } from "../config/env.js";
-import { Course, Progress, QuizAttempt, Quota } from "../models/index.js";
+import {
+  Course,
+  Progress,
+  QuizAttempt,
+  GenerationJob,
+} from "../models/index.js";
 import {
   authenticate,
   csrf,
   hash,
   type AuthRequest,
 } from "../middleware/security.js";
-import { generateCourse } from "../services/ai.js";
+import { enqueueGeneration } from "../services/generation.js";
+import { transaction } from "../services/transactions.js";
 import {
   generationInput,
   courseOutput,
@@ -53,23 +59,6 @@ function progressView(content: CourseContent, completed: string[]) {
 export function courseRoutes(config: Config) {
   const router = Router();
   router.use(authenticate);
-  // Recover jobs abandoned by a crashed process after both bounded AI attempts could have finished.
-  router.use(async (req: AuthRequest, _res, next) => {
-    await Course.updateMany(
-      {
-        userId: req.auth!.userId,
-        generationStatus: "generating",
-        updatedAt: { $lt: new Date(Date.now() - 5 * 60_000) },
-      },
-      {
-        $set: {
-          generationStatus: "failed",
-          failureCode: "GENERATION_INTERRUPTED",
-        },
-      },
-    );
-    next();
-  });
   router.get("/", async (req: AuthRequest, res) => {
     const page = Math.max(
       1,
@@ -102,12 +91,10 @@ export function courseRoutes(config: Config) {
   router.post("/generate", csrf, async (req: AuthRequest, res) => {
     const parsed = generationInput.safeParse(req.body);
     if (!parsed.success)
-      return res
-        .status(400)
-        .json({
-          error: "Invalid course details",
-          details: parsed.error.flatten().fieldErrors,
-        });
+      return res.status(400).json({
+        error: "Invalid course details",
+        details: parsed.error.flatten().fieldErrors,
+      });
     const key = req.get("idempotency-key");
     if (!key || !/^[a-zA-Z0-9_-]{16,100}$/.test(key))
       return res
@@ -118,18 +105,20 @@ export function courseRoutes(config: Config) {
         .status(503)
         .json({ error: "Course generation is not configured" });
     const requestHash = hash(JSON.stringify(parsed.data));
-    let job;
     try {
-      job = await Course.create({
-        userId: req.auth!.userId,
-        idempotencyKey: key,
+      const job = await enqueueGeneration(
+        req.auth!.userId,
+        key,
         requestHash,
-        topic: parsed.data.topic,
-        learningObjectives: parsed.data.learningObjectives,
-        generationStatus: "generating",
-        request: parsed.data,
-      });
+        parsed.data,
+        config.DAILY_GENERATION_LIMIT,
+      );
+      return res.status(202).json({ id: job.id, status: "generating" });
     } catch (e) {
+      if (e instanceof Error && e.message === "QUOTA_EXCEEDED")
+        return res
+          .status(429)
+          .json({ error: "Daily generation limit reached" });
       if ((e as { code?: number }).code !== 11000) throw e;
       const existing = await Course.findOne({
         userId: req.auth!.userId,
@@ -140,67 +129,15 @@ export function courseRoutes(config: Config) {
           .status(409)
           .json({ error: "An identical course is already being generated" });
       if (existing.requestHash !== requestHash)
-        return res
-          .status(409)
-          .json({
-            error: "Idempotency key already used for a different request",
-          });
+        return res.status(409).json({
+          error: "Idempotency key already used for a different request",
+        });
       return res
         .status(existing.generationStatus === "generating" ? 202 : 200)
         .json({ id: String(existing._id), status: existing.generationStatus });
     }
-    const day = new Date().toISOString().slice(0, 10);
-    try {
-      await Quota.updateOne(
-        { userId: req.auth!.userId, day },
-        { $setOnInsert: { count: 0 } },
-        { upsert: true },
-      );
-    } catch (e) {
-      if ((e as { code?: number }).code !== 11000) throw e;
-    }
-    const quota = await Quota.findOneAndUpdate(
-      {
-        userId: req.auth!.userId,
-        day,
-        count: { $lt: config.DAILY_GENERATION_LIMIT },
-      },
-      { $inc: { count: 1 } },
-      { new: true },
-    );
-    if (!quota) {
-      await Course.updateOne(
-        { _id: job._id },
-        { $set: { generationStatus: "failed", failureCode: "QUOTA_EXCEEDED" } },
-      );
-      return res.status(429).json({ error: "Daily generation limit reached" });
-    }
-    try {
-      const content = await generateCourse(parsed.data, config);
-      await Course.updateOne(
-        { _id: job._id, userId: req.auth!.userId },
-        { $set: { content, generationStatus: "completed" } },
-        { runValidators: true },
-      );
-      return res.status(201).json({ id: job.id, status: "completed" });
-    } catch {
-      await Course.updateOne(
-        { _id: job._id, userId: req.auth!.userId },
-        {
-          $set: {
-            generationStatus: "failed",
-            failureCode: "GENERATION_FAILED",
-          },
-        },
-      );
-      return res
-        .status(502)
-        .json({
-          error: "Course generation failed. Please try again later.",
-          id: job.id,
-        });
-    }
   });
+
   router.use("/:id", async (req: AuthRequest, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id))
       return res.status(404).json({ error: "Course not found" });
@@ -279,17 +216,31 @@ export function courseRoutes(config: Config) {
       return res
         .status(409)
         .json({ error: "Course generation is still in progress" });
-    await Course.deleteOne({ _id: req.params.id, userId: req.auth!.userId });
-    await Promise.all([
-      Progress.deleteMany({
-        courseId: req.params.id,
-        userId: req.auth!.userId,
-      }),
-      QuizAttempt.deleteMany({
-        courseId: req.params.id,
-        userId: req.auth!.userId,
-      }),
-    ]);
+    const deleted = await transaction(async (session) => {
+      const result = await Course.deleteOne(
+        {
+          _id: req.params.id,
+          userId: req.auth!.userId,
+          generationStatus: { $ne: "generating" },
+        },
+        { session },
+      );
+      if (!result.deletedCount) return false;
+      await Progress.deleteMany(
+        { courseId: req.params.id, userId: req.auth!.userId },
+        { session },
+      );
+      await GenerationJob.deleteMany(
+        { courseId: req.params.id, userId: req.auth!.userId },
+        { session },
+      );
+      await QuizAttempt.deleteMany(
+        { courseId: req.params.id, userId: req.auth!.userId },
+        { session },
+      );
+      return true;
+    });
+    if (!deleted) return res.status(404).json({ error: "Course not found" });
     return res.json({ ok: true });
   });
   router.post(
@@ -309,14 +260,27 @@ export function courseRoutes(config: Config) {
         li = Number(req.params.lesson);
       if (!content.modules[mi]?.lessons[li])
         return res.status(404).json({ error: "Lesson not found" });
-      const progress = await Progress.findOneAndUpdate(
-        { userId: req.auth!.userId, courseId: course._id },
-        {
-          $addToSet: { completedLessons: `${mi}:${li}` },
-          $set: { lastAccessedAt: new Date() },
-        },
-        { upsert: true, new: true },
-      );
+      const progress = await transaction(async (session) => {
+        const locked = await Course.updateOne(
+          {
+            _id: course._id,
+            userId: req.auth!.userId,
+            generationStatus: "completed",
+          },
+          { $inc: { activityVersion: 1 } },
+          { session },
+        );
+        if (!locked.matchedCount) return null;
+        return Progress.findOneAndUpdate(
+          { userId: req.auth!.userId, courseId: course._id },
+          {
+            $addToSet: { completedLessons: `${mi}:${li}` },
+            $set: { lastAccessedAt: new Date() },
+          },
+          { upsert: true, new: true, session },
+        );
+      });
+      if (!progress) return res.status(404).json({ error: "Course not found" });
       return res.json(progressView(content, progress.completedLessons));
     },
   );
@@ -344,11 +308,9 @@ export function courseRoutes(config: Config) {
           (a, i) => !module.quiz.questions[i].options.includes(a),
         )
       )
-        return res
-          .status(400)
-          .json({
-            error: "Please answer every question using the provided options",
-          });
+        return res.status(400).json({
+          error: "Please answer every question using the provided options",
+        });
       const results = module.quiz.questions.map((q, i) => ({
         correct: parsed.data.answers[i] === q.correctAnswer,
         correctAnswer: q.correctAnswer,
@@ -357,13 +319,32 @@ export function courseRoutes(config: Config) {
       const score = Math.round(
         (results.filter((r) => r.correct).length / results.length) * 100,
       );
-      await QuizAttempt.create({
-        userId: req.auth!.userId,
-        courseId: course._id,
-        moduleIndex: mi,
-        answers: parsed.data.answers,
-        score,
+      const saved = await transaction(async (session) => {
+        const locked = await Course.updateOne(
+          {
+            _id: course._id,
+            userId: req.auth!.userId,
+            generationStatus: "completed",
+          },
+          { $inc: { activityVersion: 1 } },
+          { session },
+        );
+        if (!locked.matchedCount) return false;
+        await QuizAttempt.create(
+          [
+            {
+              userId: req.auth!.userId,
+              courseId: course._id,
+              moduleIndex: mi,
+              answers: parsed.data.answers,
+              score,
+            },
+          ],
+          { session },
+        );
+        return true;
       });
+      if (!saved) return res.status(404).json({ error: "Course not found" });
       return res.json({ score, results });
     },
   );

@@ -6,7 +6,6 @@ import {
   Routes,
   useNavigate,
   useParams,
-  useSearchParams,
 } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -264,6 +263,7 @@ function Auth({
 }) {
   const nav = useNavigate();
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -271,7 +271,7 @@ function Auth({
     setBusy(true);
     const f = new FormData(e.currentTarget);
     try {
-      const s = await api<Session>(`/auth/${mode}`, {
+      const s = await api<Session & { message?: string }>(`/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify({
           ...(mode === "register" ? { name: f.get("name") } : {}),
@@ -279,8 +279,14 @@ function Auth({
           password: f.get("password"),
         }),
       });
-      onSession(s);
-      nav("/dashboard");
+      if (mode === "register")
+        setMessage(
+          s.message || "Check your email for verification instructions.",
+        );
+      else {
+        onSession(s);
+        nav("/dashboard");
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -303,62 +309,69 @@ function Auth({
             ? "Pick up right where you left off."
             : "Create your account and start learning something new."}
         </p>
-        <form onSubmit={submit} className="form-stack">
-          {mode === "register" && (
+        {message ? (
+          <p role="status">{message}</p>
+        ) : (
+          <form onSubmit={submit} className="form-stack">
+            {mode === "register" && (
+              <label>
+                Full name
+                <input
+                  name="name"
+                  autoComplete="name"
+                  required
+                  maxLength={100}
+                  placeholder="Your name"
+                />
+              </label>
+            )}
             <label>
-              Full name
+              Email address
               <input
-                name="name"
-                autoComplete="name"
+                name="email"
+                type="email"
+                autoComplete="email"
                 required
-                maxLength={100}
-                placeholder="Your name"
+                placeholder="you@example.com"
               />
             </label>
-          )}
-          <label>
-            Email address
-            <input
-              name="email"
-              type="email"
-              autoComplete="email"
-              required
-              placeholder="you@example.com"
-            />
-          </label>
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              autoComplete={
-                mode === "login" ? "current-password" : "new-password"
-              }
-              required
-              minLength={mode === "register" ? 12 : 1}
-              maxLength={72}
-              placeholder={
-                mode === "register"
-                  ? "At least 12 characters"
-                  : "Enter your password"
-              }
-            />
-          </label>
-          <ErrorText error={error} />
-          <button className="button full" disabled={busy}>
-            {busy
-              ? "Please wait…"
-              : mode === "login"
-                ? "Log in"
-                : "Create account"}{" "}
-            <Icon name="arrow" size={17} />
-          </button>
-        </form>
+            <label>
+              Password
+              <input
+                name="password"
+                type="password"
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
+                required
+                minLength={mode === "register" ? 12 : 1}
+                maxLength={72}
+                placeholder={
+                  mode === "register"
+                    ? "At least 12 characters"
+                    : "Enter your password"
+                }
+              />
+            </label>
+            <ErrorText error={error} />
+            <button className="button full" disabled={busy}>
+              {busy
+                ? "Please wait…"
+                : mode === "login"
+                  ? "Log in"
+                  : "Create account"}{" "}
+              <Icon name="arrow" size={17} />
+            </button>
+          </form>
+        )}
         {mode === "login" && (
           <Link className="sub-link" to="/forgot-password">
             Forgot password?
           </Link>
         )}
+        <Link className="sub-link" to="/resend-verification">
+          Resend verification email
+        </Link>
         <div className="auth-switch">
           {mode === "login" ? "New around here? " : "Already have an account? "}
           <Link to={mode === "login" ? "/register" : "/login"}>
@@ -1122,8 +1135,20 @@ function Profile({
     </div>
   );
 }
+function useFragmentToken() {
+  const [token] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    if (window.location.hash)
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname + window.location.search,
+      );
+  }, []);
+  return token;
+}
 function PasswordPage({ reset }: { reset: boolean }) {
-  const [params] = useSearchParams();
+  const token = useFragmentToken();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1139,7 +1164,7 @@ function PasswordPage({ reset }: { reset: boolean }) {
           method: "POST",
           body: JSON.stringify(
             reset
-              ? { token: params.get("token"), password: data.get("password") }
+              ? { token, password: data.get("password") }
               : { email: data.get("email") },
           ),
         },
@@ -1200,6 +1225,84 @@ function PasswordPage({ reset }: { reset: boolean }) {
                   ? "Update password"
                   : "Send reset link"}
             </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+function VerificationPage({ resend }: { resend: boolean }) {
+  const token = useFragmentToken();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const data = new FormData(e.currentTarget);
+      const result = await api<{ message: string }>(
+        resend ? "/auth/resend-verification" : "/auth/verify-email",
+        {
+          method: "POST",
+          body: JSON.stringify(
+            resend ? { email: data.get("email") } : { token },
+          ),
+        },
+      );
+      setMessage(result.message);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="auth-page">
+      <header>
+        <Brand />
+        <Link to="/login">← Back to log in</Link>
+      </header>
+      <div className="auth-card">
+        <span className="eyebrow">EMAIL VERIFICATION</span>
+        <h1>{resend ? "Need a new link?" : "Verify your email."}</h1>
+        <p>
+          {resend
+            ? "Enter your email to request a new verification link."
+            : "Confirm your email address to finish setting up your account."}
+        </p>
+        {message ? (
+          <p role="status">{message}</p>
+        ) : (
+          <form className="form-stack" onSubmit={submit}>
+            {resend && (
+              <label>
+                Email address
+                <input
+                  name="email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                />
+              </label>
+            )}
+            <ErrorText error={error} />
+            <button
+              className="button full"
+              disabled={busy || (!resend && !token)}
+            >
+              {busy
+                ? "Please wait…"
+                : resend
+                  ? "Send verification link"
+                  : "Verify email"}
+            </button>
+            {!resend && !token && (
+              <p role="alert">
+                This verification link is missing a token. Request a new one.
+              </p>
+            )}
           </form>
         )}
       </div>
@@ -1282,6 +1385,14 @@ export default function App() {
       />
       <Route path="/forgot-password" element={<PasswordPage reset={false} />} />
       <Route path="/reset-password" element={<PasswordPage reset />} />
+      <Route
+        path="/verify-email"
+        element={<VerificationPage resend={false} />}
+      />
+      <Route
+        path="/resend-verification"
+        element={<VerificationPage resend />}
+      />
       <Route
         path="/dashboard"
         element={wrap(user && <Dashboard user={user} />)}

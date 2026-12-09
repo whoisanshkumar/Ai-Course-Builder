@@ -36,6 +36,21 @@ export function loadEnv() {
     new URL(env.PUBLIC_APP_URL).protocol !== "https:"
   )
     throw new Error("PUBLIC_APP_URL must use HTTPS");
+  const appUrl = new URL(env.PUBLIC_APP_URL);
+  if (appUrl.origin !== env.PUBLIC_APP_URL || !origins.includes(appUrl.origin))
+    throw new Error("PUBLIC_APP_URL must be an allowed exact origin");
+  if (!/^mongodb(?:\+srv)?:\/\//.test(env.MONGODB_URI))
+    throw new Error("Invalid MongoDB URI");
+  if (
+    env.NODE_ENV === "production" &&
+    (!env.GEMINI_API_KEY ||
+      !env.GEMINI_MODEL ||
+      !env.SMTP_HOST ||
+      !env.SMTP_USER ||
+      !env.SMTP_PASSWORD ||
+      !env.MAIL_FROM)
+  )
+    throw new Error("Production AI and mail configuration required");
   return { ...env, origins };
 }
 export type Config = ReturnType<typeof loadEnv>;

@@ -8,7 +8,7 @@ const config = {
   DAILY_GENERATION_LIMIT: 3,
   TRUST_PROXY: "false",
 } as Config;
-const app = createApp(config);
+const app = createApp(config, { limiter: () => (_req, _res, next) => next() });
 describe("API perimeter", () => {
   it("rejects cross-origin mutations", async () => {
     const r = await request(app)

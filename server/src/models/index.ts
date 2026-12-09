@@ -9,9 +9,14 @@ const userSchema = new Schema(
     emailVerified: { type: Boolean, default: false },
     resetHash: { type: String, select: false },
     resetExpires: { type: Date, select: false },
+    verificationHash: { type: String, select: false },
+    verificationExpires: { type: Date, select: false },
+    sessionVersion: { type: Number, default: 0, required: true },
   },
   { timestamps: true },
 );
+userSchema.index({ resetHash: 1 }, { sparse: true });
+userSchema.index({ verificationHash: 1 }, { sparse: true });
 const sessionSchema = new Schema(
   {
     userId: {
@@ -22,6 +27,7 @@ const sessionSchema = new Schema(
     },
     tokenHash: { type: String, required: true, unique: true },
     csrf: { type: String, required: true },
+    credentialVersion: { type: Number, default: 0, required: true },
     expiresAt: { type: Date, required: true, index: { expires: 0 } },
   },
   { timestamps: true },
@@ -84,6 +90,7 @@ const courseSchema = new Schema(
       required: true,
     },
     failureCode: String,
+    activityVersion: { type: Number, default: 0 },
     content: { type: contentSchema },
     request: { type: Schema.Types.Mixed, required: true },
   },
@@ -126,6 +133,41 @@ const quotaSchema = new Schema(
   { timestamps: true },
 );
 quotaSchema.index({ userId: 1, day: 1 }, { unique: true });
+const generationJobSchema = new Schema(
+  {
+    courseId: {
+      type: Schema.Types.ObjectId,
+      ref: "Course",
+      required: true,
+      unique: true,
+    },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    state: {
+      type: String,
+      enum: ["queued", "running", "completed", "failed"],
+      required: true,
+      default: "queued",
+    },
+    attempts: { type: Number, required: true, default: 0 },
+    availableAt: { type: Date, required: true, default: Date.now },
+    leaseUntil: Date,
+    leaseToken: { type: String, select: false },
+    failureCode: String,
+  },
+  { timestamps: true },
+);
+generationJobSchema.index({ state: 1, availableAt: 1, createdAt: 1 });
+generationJobSchema.index({ state: 1, leaseUntil: 1 });
+const rateCounterSchema = new Schema({
+  key: { type: String, required: true, unique: true },
+  hits: { type: Number, required: true },
+  expiresAt: { type: Date, required: true, index: { expires: 0 } },
+});
+export const GenerationJob = mongoose.model(
+  "GenerationJob",
+  generationJobSchema,
+);
+export const RateCounter = mongoose.model("RateCounter", rateCounterSchema);
 export const User = mongoose.model("User", userSchema);
 export const Session = mongoose.model("Session", sessionSchema);
 export const Course = mongoose.model("Course", courseSchema);

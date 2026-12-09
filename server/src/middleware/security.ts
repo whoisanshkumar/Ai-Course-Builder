@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
-import { Session } from "../models/index.js";
+import { Session, User } from "../models/index.js";
 import type { Config } from "../config/env.js";
 export const randomToken = () => randomBytes(32).toString("hex");
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -31,6 +31,15 @@ export async function authenticate(
     expiresAt: { $gt: new Date() },
   }).lean();
   if (!session)
+    return res.status(401).json({ error: "Authentication required" });
+  const user = await User.findById(session.userId)
+    .select("emailVerified sessionVersion")
+    .lean();
+  if (
+    !user ||
+    !user.emailVerified ||
+    (user.sessionVersion || 0) !== (session.credentialVersion || 0)
+  )
     return res.status(401).json({ error: "Authentication required" });
   req.auth = {
     userId: String(session.userId),

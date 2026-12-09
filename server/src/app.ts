@@ -3,7 +3,9 @@ import path from "node:path";
 import helmet from "helmet";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import rateLimit from "express-rate-limit";
+import { randomUUID } from "node:crypto";
+import { mongoLimiter, type LimiterFactory } from "./middleware/rate-limit.js";
+import { log } from "./utils/log.js";
 import mongoose from "mongoose";
 import type { Config } from "./config/env.js";
 import { originGuard } from "./middleware/security.js";
@@ -11,7 +13,11 @@ import { authRoutes } from "./routes/auth.js";
 import { courseRoutes } from "./routes/courses.js";
 import { authenticate, type AuthRequest } from "./middleware/security.js";
 import { Course, Progress, QuizAttempt } from "./models/index.js";
-export function createApp(config: Config) {
+export function createApp(
+  config: Config,
+  options: { limiter?: LimiterFactory } = {},
+) {
+  const limiter = options.limiter || mongoLimiter;
   const app = express();
   app.disable("x-powered-by");
   if (config.TRUST_PROXY === "true") app.set("trust proxy", 1);
@@ -24,15 +30,17 @@ export function createApp(config: Config) {
       credentials: true,
     }),
   );
-  app.use(
-    rateLimit({
-      windowMs: 60_000,
-      limit: 120,
-      standardHeaders: "draft-8",
-      legacyHeaders: false,
-      message: { error: "Too many requests" },
+  app.use((_req, res, next) => {
+    res.locals.requestId = randomUUID();
+    res.set("X-Request-Id", res.locals.requestId);
+    next();
+  });
+  app.get("/api/health", (_req, res) =>
+    res.status(mongoose.connection.readyState === 1 ? 200 : 503).json({
+      status: mongoose.connection.readyState === 1 ? "ok" : "unavailable",
     }),
   );
+  app.use(limiter({ scope: "global", windowMs: 60_000, limit: 120 }));
   app.use(express.json({ limit: "32kb" }));
   app.use(cookieParser());
   app.use("/api", (_req, res, next) => {
@@ -40,13 +48,6 @@ export function createApp(config: Config) {
     next();
   });
   app.use("/api", originGuard(config));
-  app.get("/api/health", (_req, res) =>
-    res
-      .status(mongoose.connection.readyState === 1 ? 200 : 503)
-      .json({
-        status: mongoose.connection.readyState === 1 ? "ok" : "unavailable",
-      }),
-  );
   app.get("/api/dashboard", authenticate, async (req: AuthRequest, res) => {
     const userId = new mongoose.Types.ObjectId(req.auth!.userId);
     const [courses, attempts, progress] = await Promise.all([
@@ -68,7 +69,7 @@ export function createApp(config: Config) {
       completedLessons: progress[0]?.completedLessons || 0,
     });
   });
-  app.use("/api/auth", authRoutes(config));
+  app.use("/api/auth", authRoutes(config, limiter));
   app.use("/api/courses", courseRoutes(config));
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
   if (config.NODE_ENV === "production") {
@@ -90,7 +91,7 @@ export function createApp(config: Config) {
         return res.status(400).json({ error: "Invalid JSON" });
       if (error.type === "entity.too.large")
         return res.status(413).json({ error: "Request too large" });
-      console.error("Request failed");
+      log("error", "request_failed", res.locals.requestId);
       return res.status(500).json({ error: "Internal server error" });
     },
   );
