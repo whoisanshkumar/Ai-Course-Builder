@@ -60,7 +60,21 @@ jobs:
           trap 'kill $pid || true' EXIT
           for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:4175/api/health && break; sleep 1; done
           curl --fail --silent http://127.0.0.1:4175/api/health
-          if ! npm run test:e2e; then cat /tmp/course-test-harness.log; exit 1; fi
+          if ! npm run test:e2e > /tmp/course-browser-test.log 2>&1; then
+            python3 - <<'PYDIAG'
+          import re
+          text = open('/tmp/course-browser-test.log', encoding='utf8').read()
+          # Report only error headings and locations; never echo cookies, URLs or tokens.
+          for line in text.splitlines():
+              if re.search(r'Error:|TimeoutError:|integration\.spec\.ts:\d+:\d+', line):
+                  line = re.sub(r'[a-f0-9]{64}', '[redacted]', line)
+                  line = re.sub(r'[\w.+-]+@[\w.-]+', '[email]', line)
+                  line = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print('::error::' + line[:600])
+          PYDIAG
+            exit 1
+          fi
+          cat /tmp/course-browser-test.log
       - run: npm audit --audit-level=high
   deploy:
     # Opt-in only. Configure production environment protection and secrets first.
