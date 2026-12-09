@@ -66,7 +66,7 @@ jobs:
           text = open('/tmp/course-browser-test.log', encoding='utf8').read()
           # Report only error headings and locations; never echo cookies, URLs or tokens.
           for line in text.splitlines():
-              if re.search(r'Error:|TimeoutError:|integration\.spec\.ts:\d+:\d+', line):
+              if re.search(r'Error:|TimeoutError:|Expected:|Received:|integration\.spec\.ts:\d+:\d+', line):
                   line = re.sub(r'[a-f0-9]{64}', '[redacted]', line)
                   line = re.sub(r'[\w.+-]+@[\w.-]+', '[email]', line)
                   line = line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
