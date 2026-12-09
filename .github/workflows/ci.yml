@@ -1,0 +1,40 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Start disposable MongoDB replica set
+        run: |
+          docker run -d --name test-mongo -p 27017:27017 mongo:8 --replSet rs0 --bind_ip_all
+          for i in $(seq 1 30); do docker exec test-mongo mongosh --quiet --eval 'db.adminCommand({ping:1})' >/dev/null 2>&1 && break; sleep 2; done
+          docker exec test-mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for i in $(seq 1 30); do docker exec test-mongo mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)' && break; sleep 2; done
+          docker exec test-mongo mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)'
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test
+        env:
+          TEST_MONGODB_URI: mongodb://127.0.0.1:27017/course_builder_test?replicaSet=rs0&directConnection=true
+      - run: npm run build
+      - name: Verify API startup and database readiness
+        env:
+          NODE_ENV: test
+          MONGODB_URI: mongodb://127.0.0.1:27017/course_builder_smoke_test?replicaSet=rs0&directConnection=true
+          CLIENT_ORIGINS: http://localhost:5173
+          PUBLIC_APP_URL: http://localhost:5173
+        run: |
+          node dist-server/server/src/server.js &
+          pid=$!
+          trap 'kill $pid || true' EXIT
+          for i in $(seq 1 20); do curl --fail --silent http://localhost:4000/api/health && exit 0; sleep 1; done
+          exit 1
+      - run: npm audit --audit-level=high
