@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../server/src/app";
+import { RateCounter } from "../server/src/models/index";
+import { vi } from "vitest";
 import type { Config } from "../server/src/config/env";
 const config = {
   NODE_ENV: "test",
@@ -52,6 +54,16 @@ describe("API perimeter", () => {
       .send("{bad");
     expect(response.status).toBe(400);
     expect(response.body).toEqual({ error: "Invalid JSON" });
+  });
+  it("fails closed without exposing database details when the shared limiter is unavailable", async () => {
+    vi.spyOn(RateCounter, "findOneAndUpdate").mockRejectedValueOnce(
+      new Error("private connection details") as never,
+    );
+    const result = await request(createApp(config)).get("/api/courses");
+    expect(result.status).toBe(503);
+    expect(JSON.stringify(result.body)).not.toContain(
+      "private connection details",
+    );
   });
   it("reports readiness failure when MongoDB is disconnected", async () => {
     expect((await request(app).get("/api/health")).status).toBe(503);

@@ -272,6 +272,29 @@ describe.skipIf(!uri)(
         "completed",
       );
     });
+    it("atomically enforces quota under concurrent enqueue", async () => {
+      const requests = Array.from({ length: 3 }, (_, i) =>
+        b
+          .post("/api/courses/generate")
+          .set("Origin", origin)
+          .set("X-CSRF-Token", tokenB)
+          .set("Idempotency-Key", `quota-concurrent-key-${i}-123456`)
+          .send({ ...input, topic: `Concurrent topic ${i}` }),
+      );
+      const responses = await Promise.all(requests);
+      expect(responses.map((r) => r.status)).toEqual([202, 202, 202]);
+      const denied = await b
+        .post("/api/courses/generate")
+        .set("Origin", origin)
+        .set("X-CSRF-Token", tokenB)
+        .set("Idempotency-Key", "quota-over-limit-key-123456")
+        .send({ ...input, topic: "Over limit" });
+      expect(denied.status).toBe(429);
+      const bob = await User.findOne({ email: "bob@example.com" });
+      expect((await Quota.findOne({ userId: bob!._id }))?.count).toBe(3);
+      expect(await Course.countDocuments({ userId: bob!._id })).toBe(3);
+      expect(await GenerationJob.countDocuments({ userId: bob!._id })).toBe(3);
+    }, 30000);
     it("atomically resets password and invalidates existing sessions", async () => {
       const r = await a
         .post("/api/auth/forgot-password")
@@ -323,6 +346,21 @@ describe.skipIf(!uri)(
         .post("/api/auth/resend-verification")
         .set("Origin", origin)
         .send({ email: "invalid" });
+      expect(blocked.status).toBe(429);
+    });
+    it("throttles repeated attempts for one account", async () => {
+      const second = createApp(config);
+      for (let i = 0; i < 10; i++) {
+        const r = await request(i % 2 ? app : second)
+          .post("/api/auth/login")
+          .set("Origin", origin)
+          .send({ email: "throttle@example.com", password: "" });
+        expect(r.status).toBe(400);
+      }
+      const blocked = await request(second)
+        .post("/api/auth/login")
+        .set("Origin", origin)
+        .send({ email: "throttle@example.com", password: "" });
       expect(blocked.status).toBe(429);
     });
     it("invalidates logout sessions", async () => {
