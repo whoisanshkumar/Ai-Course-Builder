@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:web\"",
@@ -16,7 +16,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "format": "prettier --write ."
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
@@ -58,6 +59,7 @@
     "eslint": "^10.16.0",
     "globals": "^16.5.0",
     "jsdom": "^27.2.0",
+    "prettier": "^3.10.2",
     "supertest": "^7.1.4",
     "tailwindcss": "^4.1.17",
     "tsx": "^4.20.6",
